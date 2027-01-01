@@ -37,6 +37,21 @@ target_compile_features(grid PUBLIC cxx_std_20)
 target_include_directories(grid PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(grid PUBLIC math bvh program_abi lnk ${CMAKE_DL_LIBS})
 
+# Carry the fingerprint of the headers we built against, even when the executable travels alone.
+find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+set(link_root "${PROJECT_SOURCE_DIR}/external/link")
+set(link_check "${link_root}/tools/check_protocol_version.py")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${link_root}/include/lnk/lnk_protocol.h" "${LNK_FINGERPRINT_FILE}" "${link_check}")
+execute_process(COMMAND "${Python3_EXECUTABLE}" -B "${link_check}" check COMMAND_ERROR_IS_FATAL ANY)
+file(STRINGS "${LNK_FINGERPRINT_FILE}" link_fingerprint REGEX "^sha256=")
+string(REGEX REPLACE "^sha256=" "" link_fingerprint "${link_fingerprint}")
+string(LENGTH "${link_fingerprint}" fingerprint_length)
+if(NOT fingerprint_length EQUAL 64 OR NOT link_fingerprint MATCHES "^[0-9a-f]+$")
+    message(FATAL_ERROR "Expected 64 hexadecimal digits in ${LNK_FINGERPRINT_FILE}")
+endif()
+target_compile_definitions(grid PRIVATE TGL_LINK_FINGERPRINT="${link_fingerprint}")
+
 add_executable(${PROJECT_NAME}
     main.cpp
     volk.cpp

@@ -1340,6 +1340,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Check the Link beside the executable against the Grid that loads it.** A table of the right
+  size could still belong to a different client ABI or wire layout. The loader now checks the
+  reported ABI, protocol version and fingerprint before the first connection or replay.
+
 - **No sense of speed over the ground (Program ABI 12, #189).** `TglSenses` carried `body_forward_speed`,
   `body_vertical_speed` and `body_turn_rate` as proprioception, but the host filled them from the world's exact
   velocity - honest for a body that drove by commanded speed, a privileged read of the world for one that moves by

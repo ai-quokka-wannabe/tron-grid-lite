@@ -47,7 +47,7 @@ namespace LinkLib
             `abi_version` — LNK_CLIENT_ABI_VERSION unless a test is deliberately asking for a
             refusal. Throws std::runtime_error naming the path and the reason on any refusal:
             an unloadable file, a missing symbol, a version the library will not satisfy, or a
-            vtable whose own size disagrees with the header this Grid was compiled against.
+            mismatch in table size, client ABI, protocol version or protocol fingerprint.
         */
         explicit Library(const std::filesystem::path& path, std::uint32_t abi_version = LNK_CLIENT_ABI_VERSION);
 
