@@ -389,10 +389,10 @@ Constructor failures can keep their exceptions. The other cases need different a
 - **Programmer errors, 5** — `AcousticTracer::setEars`, `::record` twice, `::read`, and
   `PostProcess::resize`. Every caller is our own code passing a count it already knows. These are not
   errors at all; they are either assertions or a signature that cannot express the mistake.
-- **Environment failures, 7** — `readSpirv` four times, `findMemoryType`, and `writePpm` twice. A
-  missing or truncated file is something a user can cause, and a free function can return a
-  `std::optional` or a `bool` without any of the machinery a constructor would need.
+- **Environment failures** — `findMemoryType` and frame output still throw outside constructors.
 
+- [x] **Shader files.** `SpirvLib::read` returns the complete words or the reason for refusal,
+      with the path. Only the pipeline constructors turn a refusal into an exception.
 - [x] **Argument validation.** The parser checks positive dimensions and frame counts and leaves room
       for the ten warm-up frames in a benchmark. The upper bound on image dimensions comes from the
       selected device, so it is checked as soon as the device is known, before building the scene.

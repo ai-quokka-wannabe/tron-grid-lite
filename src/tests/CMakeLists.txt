@@ -27,10 +27,8 @@ add_executable(acoustics_tests acoustics_tests.cpp)
 target_link_libraries(acoustics_tests PRIVATE grid testing)
 add_test(NAME acoustics_tests COMMAND acoustics_tests)
 
-# The SPIR-V reader is header-only and mentions no Vulkan type, so this target links testing
-# alone — no grid, and above all no Vulkan SDK. Every test in the file exercises a failure, and
-# failures are the code no other check in this repository can reach: the reference render walks
-# the success path; nothing walks the others.
+# The header-only SPIR-V reader needs no Vulkan SDK. Check successful reads,
+# including one word, as well as each refusal.
 add_executable(spirv_tests spirv_tests.cpp)
 target_link_libraries(spirv_tests PRIVATE testing)
 add_test(NAME spirv_tests COMMAND spirv_tests)
