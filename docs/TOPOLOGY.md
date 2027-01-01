@@ -802,8 +802,9 @@ forever: its consumers are the spectator and the creature host, rendering and se
 a GPU, and the server never renders. The **simulated world** — `stepBody`, `sanitiseAndClamp`
 and the intent they act on — followed its owner out at Master Control's Etape 2, **executed**:
 the port lives in `master-control` as the one implementation and the flagship's copies are
-deleted, the Program's tick (senses in, Program called, intent staged raw — the server's clamp is
-the law) being all that remains of the roster's loop. "The server is the man" is a runtime
+deleted. The roster calls the Program, replaces non-finite requests with zero and bounds each
+actuator before staging the intent. Master Control independently validates every intent and
+applies its own limits before stepping the body. "The server is the man" is a runtime
 doctrine, but source gravity following it keeps the authoritative code in the memory-safe
 language, under the build that pins the floating-point environment. The consequences arrived as
 accepted: the local `--program --ticks` mode retired outright — and returned as the wire host

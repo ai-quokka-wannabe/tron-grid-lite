@@ -448,8 +448,8 @@ namespace WorldHostLib
                 .joint_targets = {},
                 .previous_joint_targets = {},
                 .reserved0 = {}};
-            // The servos' targets, this tick's and the tick-1 resend, copied whole: the muscle the
-            // Program asked for, carried to the world as it is.
+            // The roster has already bounded the targets. Send those same values on the
+            // first request and the resend. Master Control checks them again before use.
             LnkActions with_servos{actions};
             std::copy(std::begin(staged.joint_targets), std::end(staged.joint_targets), std::begin(with_servos.joint_targets));
             std::copy(std::begin(previous.joint_targets), std::end(previous.joint_targets), std::begin(with_servos.previous_joint_targets));

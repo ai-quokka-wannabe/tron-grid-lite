@@ -751,11 +751,10 @@ global rate by name. It buys nothing the key does not.
 
 **Where this section stands now.** The tick it describes was built here and then moved: the
 physics phase lives in Master Control (its `physics.rs` is the port, held to the goldens this
-repository recorded), the flagship deleted its copy, and a `--program` host today runs the
-sense phases against the tick the world tells it and sends the intent up the wire. The argument
-below - why physics advances once for every body, why staging waits for every Program - is
-unchanged and is what Master Control obeys; read "the Grid" in it as the world, wherever the
-world runs. The tick is 32 Hz (`dt = 0.03125`), not the 50 Hz some worked examples assume.
+repository recorded). The host answers each Program from one tick. As each call returns,
+the roster checks and stages that creature's intent before calling the next Program. Only
+after the roster has finished does an acting host send those intents to Master Control.
+The table below records the earlier design, including its separate staging phase. The tick is 32 Hz (`dt = 0.03125`), not the 50 Hz some worked examples assume.
 
 Phase 6 built this tick deviceless-first: phases 2 through 9 and 11 ran in the program mode in the
 tabled order, while phases 1 and 10 belong to the windowed mode. They meet across the wire:
@@ -808,15 +807,12 @@ already makes one layer up, applied one layer down. A future writer who adds a f
 pure reads of state frozen at step 3, so the order between them cannot change any result, and that is
 what makes the overlap free rather than clever.
 
-**Clamping is a separate phase from calling the Programs, run serially in ascending creature index.**
-Step 9 is the only phase where Program output enters world state, and therefore the only phase whose
-order could ever be observed. Keeping it serial and index-ordered now is what would make a parallel
-step 8 safe later; a queue would make application order equal completion order, and float addition is
-not associative.
+**The calls are serial.** Today the roster replaces each non-finite request with zero
+without logging it and clamps the result to the body's limits. Master Control judges
+what arrives on the wire. It cannot recover an earlier value the roster discarded.
 
-Senses publish the **achieved** speed the integrator produced, never the commanded value, and
-`dt_seconds` is always the constant. Non-finite action values are zeroed and logged before clamping,
-and the clamped result becomes the next tick's intent.
+The body reports its specific force and angular velocity. `dt_seconds` is the
+duration of one world step.
 
 ### What the integrator may not do
 

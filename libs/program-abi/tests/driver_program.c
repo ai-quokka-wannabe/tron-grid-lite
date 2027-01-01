@@ -145,6 +145,8 @@ static void programTick(TglProgram* program, const TglSenses* senses, TglActions
     actions->desired_forward_speed = 10.0f;
     actions->desired_turn_rate = nanf("");
     actions->vocalisation_strength = -5.0f;
+    actions->joint_targets[0] = 1.0f;
+    actions->joint_targets[TGL_SEGMENTS_MAX - 2u] = nanf("");
 #elif defined(TGL_DRIVER_TURNING)
     /* Walks and turns at once, which is what exercises the arc: a body doing both traces a circle,
        and the physics step owes it the exact one. Half speed, an eighth of a turn per second. */
@@ -161,10 +163,14 @@ static void programTick(TglProgram* program, const TglSenses* senses, TglActions
        a Program with nothing to say coasts to a stop rather than repeating itself. */
     (void)actions;
 #elif defined(TGL_DRIVER_CHAINED)
-    /* Walks and turns, so the chain the world places behind it bends where it turned: a little
-       over half the body's limit, a quarter turn a second. */
+    /* Ask for motion on both direct actuators. The chain moves through its joints, so the
+       host must zero both rates even though a single segment could use them. */
     actions->desired_forward_speed = 0.6f;
     actions->desired_turn_rate = 0.5f;
+    actions->joint_targets[0] = 0.25f;
+    actions->joint_targets[1] = -9.0f;
+    actions->joint_targets[2] = nanf("");
+    actions->joint_targets[3] = 0.5f; /* The first unused slot. */
 #elif defined(TGL_DRIVER_MODELLED) || defined(TGL_DRIVER_MISSHAPEN)
     /* The body is the point; the Program stands. The misshapen variant never reaches this line,
        because its rez is refused, but the branch keeps the two variants one line apart. */
