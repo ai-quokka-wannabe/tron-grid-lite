@@ -356,6 +356,13 @@ TEST_CASE(the_solver_is_asked_once_while_the_pose_holds)
     TglSenses third{};
     source.fill(creature, third);
     TEST_CHECK_EQUAL(solver.calls, 2u);
+
+    creature.pose.pitch = 0.5f;
+    TglSenses tilted{};
+    source.fill(creature, tilted);
+    TEST_CHECK_EQUAL(solver.calls, 3u);
+    source.fill(creature, tilted);
+    TEST_CHECK_EQUAL(solver.calls, 3u);
 }
 
 TEST_CASE(an_ear_asking_for_a_shape_the_gather_does_not_produce_is_refused)
@@ -490,6 +497,13 @@ TEST_CASE(a_standing_body_blocks_the_hum_and_a_moving_one_stales_the_cache)
     TglSenses shaded{};
     source.fill(creatures[0], shaded);
     TEST_CHECK(totalEnergy(shaded.ears[0]) == 0.0f);
+
+    // Tilt the shade in place. The ear and both body centres stay still.
+    creatures[1].pose.pitch = 1.0f;
+    source.beginTick(creatures);
+    TglSenses tilted{};
+    source.fill(creatures[0], tilted);
+    TEST_CHECK(totalEnergy(tilted.ears[0]) > 0.0f);
 
     // And away again: bit-identical to the baseline, or the staleness handling re-solved wrongly.
     creatures[1].pose.position = MathLib::Vec3{100.0f, 0.5f, 0.0f};

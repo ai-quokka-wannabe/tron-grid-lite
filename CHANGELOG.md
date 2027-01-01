@@ -1340,6 +1340,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Eyes and ears tilt with the head.** The stage drew a chain pitching over a riser while
+  the host kept its sensors level. Their positions and sight lines now follow both rotations,
+  and a change of pitch alone also invalidates cached sight and hearing.
+
 - **Keep the usable parts of a Program’s intent.** Link refuses a whole frame for a single
   non-finite number. The host now replaces each such number with zero and applies the body's
   bounds before staging the intent, including the copy that rides with the next tick.
