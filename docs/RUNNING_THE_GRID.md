@@ -33,8 +33,8 @@ for it. So the order is simply:
 1. **master-control** — `cargo build --release` in its clone (`target/release/master-control`,
    with `link` beside it).
 2. **tron-grid-lite** — a preset build, for example `cmake --workflow --preset windows-msvc`
-   (`build/windows-msvc/src/Release/TronGridLite`, with `link` beside it and a `programs/`
-   directory next to it).
+   (`build/windows-msvc/src/Release/TronGridLite`, with Link beside it). Create a
+   `programs/` directory beside that executable if there is none. An install creates it for you.
 3. **rc-worm** — a preset build, then an install that deploys the worm and, on Windows, the
    Qt it needs beside it:
 
@@ -108,9 +108,11 @@ TronGridLite 127.0.0.1:47000 --program rc_worm --ticks 3000
 ```
 
 The host rezzes the worm's body over the wire, the world seats it on the spawn pad, and from
-then on every tick the host answers the worm's senses from the world's telling and sends the
-worm's intents back for the world's physics to judge. `--ticks N` bounds the run to N world
-ticks and then the host leaves politely; without it the host stays until the world ends.
+then on the host calls the worm only when the newest snapshot has all its letters.
+If the rows of tick 102 arrive with the last letter of 101, the host skips 101 and
+waits for the letters of 102. It sends the worm's intents back for the world to judge. A positive `--ticks N` limits the run to N
+calls to the Program. World tick numbers can jump between calls if the host falls behind.
+Omit the limit or use `--ticks 0` to stay until the world ends.
 
 The worm opens **its own panel** from inside the host: eyes, ears (band-by-bin histograms with
 the arrivals marked), feel (contacts, forces), and the controls — `W`/`S` forward and back,
@@ -198,15 +200,12 @@ These answer a question rather than draw a picture, and none needs Master Contro
   Master Control's positional argument is its port.
 - Two instances of the Grid on one machine are the normal case: one window, one or more hosts.
   One instance never plays two roles — `--window --program` is refused with the reason.
-- Master Control listens on all interfaces; today the trust tier is **the local machine**. It
-  validates everything that reaches it and refuses by name, but it does not authenticate: put it
-  on a network you own, not on the internet. The long-term invitation (hosting strangers'
-  Programs) is a later tier, ruled in
-  [TOPOLOGY.md](TOPOLOGY.md) § Trust, in writing.
-- Every mismatch is refused **at the handshake, in words**: a client whose Link protocol differs
-  (`you speak protocol version 11, this end speaks version 12`), a client from another world (the world fingerprint), a
-  Program built against another ABI. Nothing negotiates; everything says which two versions
-  disagreed, so the fix is always "rebuild that one".
+- Master Control listens on IPv4 loopback only. Use `127.0.0.1` on the same machine.
+  A name such as `localhost` may resolve to IPv6 first. The trust boundary is the local
+  machine, as described in [TOPOLOGY.md](TOPOLOGY.md).
+- The Grid checks the Program ABI when it loads a Program. It checks Link's client ABI,
+  protocol version and fingerprint when it loads Link. The handshake then checks the
+  protocol and the world at the other end. Rebuild the mismatched component.
 
 ---
 

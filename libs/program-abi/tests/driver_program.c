@@ -112,8 +112,8 @@ static TglProgram* programRez(const TglCreatureDesc* desc, TglRenderModel* model
     return NULL;
 #else
 #if defined(TGL_DRIVER_MODELLED) || defined(TGL_DRIVER_MISSHAPEN) || defined(TGL_DRIVER_CHAINED)
-    /* The Program's own storage, borrowed for this call exactly as the descriptor's arrays are
-       borrowed in the other direction. The Grid copies what it accepts before the call returns. */
+    /* The Grid copies the model after program_rez returns. These arrays have static storage
+       so they remain valid and unchanged through that copy. */
     model->vertex_positions = g_model_vertices;
     model->triangles = g_model_triangles;
     model->materials = g_model_materials;

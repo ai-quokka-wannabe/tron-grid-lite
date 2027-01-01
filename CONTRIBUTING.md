@@ -114,7 +114,7 @@ On Linux also install the XCB development headers (`sudo apt-get install libxcb1
 Quick start (prerequisites already installed):
 
 ```bash
-git clone https://github.com/ai-quokka-wannabe/tron-grid-lite.git
+git clone --recurse-submodules https://github.com/ai-quokka-wannabe/tron-grid-lite.git
 cd tron-grid-lite
 
 # Windows

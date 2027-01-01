@@ -288,12 +288,11 @@ The workflows are in `.github/workflows/`; `ci_pr.yml` is the one to read when a
 
 ## The Programs Directory
 
-The Grid loads creatures from `programs/` beside its executable - the build creates the
-directory and puts the test fixtures there. To host [rc-worm](https://github.com/ai-quokka-wannabe/rc-worm),
-build it with a matching compiler, `cmake --install` it, and copy its deployed `programs/*`
-(the library, and on Windows the Qt beside it) into this one. `TronGridLite --list-programs`
-says what would load and why the rest would not. The whole ceremony, with Master Control and a
-window, is [RUNNING_THE_GRID.md](RUNNING_THE_GRID.md).
+The Grid loads creatures from `programs/` beside its executable. Installation creates
+the empty directory. When running from the build tree, create it yourself. The test
+drivers live beside `tgl_test_program` in the test build. Follow
+[RUNNING_THE_GRID.md](RUNNING_THE_GRID.md) to deploy the worm and its libraries, then
+use `TronGridLite --list-programs` to check what the Grid can load.
 
 ---
 

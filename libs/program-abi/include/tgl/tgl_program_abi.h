@@ -156,14 +156,10 @@ TGL_STATIC_ASSERT(sizeof(float) == 4u, "The Program ABI requires a 4-byte float.
    positive angular_velocity[1] and a positive desired_turn_rate both mean a turn to the creature's
    left seen from above.
 
-   One rigid frame - the head's - so a body-frame coordinate names one place and needs no further
-   addressing. Since version 7 a body may be a CHAIN: the model declares how many segments wear it
-   and how far apart they sit (TglRenderModel::segment_count, segment_spacing), and the world places
-   every trailing segment along the path the head walked - kinematic trail, not articulation. The
-   senses still speak of the head alone: nothing here reports a segment's pose or a joint angle,
-   because nothing on the Grid bends a joint yet. When a solver that can arrives, joint angle and
-   joint rate arrive with it - separate signals, because they are separate receptors in every animal
-   that has them - and the version bumps again.
+   The head sets the body frame. For a chain, Master Control solves the motion of each
+   segment and the servo at each joint. A Program asks for joint angles through
+   TglActions::joint_targets and feels the angles and loads through TglSenses::joint_angles
+   and TglSenses::joint_torques. No segment pose crosses the Program boundary.
 
    A Program is never handed a diagram of its own body: no segment lengths, no rest pose, no
    kinematic tree. Nowhere in an animal is there such a model, and the ABI reflects that. What a
@@ -356,12 +352,10 @@ typedef struct TglCreatureDesc {
    outright, because a NaN vertex in the world's hierarchy would take the Grid down on behalf of
    one Program.
 
-   One rigid piece per segment. Since version 7 the model may declare a chain: `segment_count`
-   segments, the head counted, `segment_spacing` metres apart along the head's path, every one
-   wearing this same mesh. The world places the trailing segments (a kinematic trail behind the
-   head) and the Grid draws the mesh once per segment; the joint between two segments is the
-   model's own business - a stub on each of the two spikes that meet, authored into the mesh -
-   so nothing here describes a joint. The Grid validates the chain with the rest: a count of
+   One rigid piece per segment. The model declares segment_count segments, the head counted,
+   with segment_spacing metres between consecutive origins in the straight chain. The Grid
+   draws the same mesh at each pose Master Control reports. Joint geometry belongs to the mesh.
+   The Grid validates the chain with the rest of the model. A count of
    none or of more than TGL_SEGMENTS_MAX, a single body with a spacing, or a chain without one
    refuses the rez.
 
@@ -401,14 +395,14 @@ typedef struct TglRenderTriangle {
 } TglRenderTriangle;
 
 /*!
-    A body's shape, filled by the Program during program_rez and copied by the Grid before the
-    call returns.
+    A body's shape, filled by the Program during program_rez. The Grid validates and copies
+    the arrays immediately after the callback returns, before making another Program call.
 
     The Grid zeroes this before the call. A Program with no visible body leaves it zeroed —
     triangle_count of zero means no geometry, every other field is then ignored, and that is a
     legitimate body rather than a degenerate one. A Program that provides a model points every
-    array at its own storage, borrowed for the duration of the call exactly as the descriptor's
-    arrays are borrowed in the other direction.
+    array at storage that survives the return and remains unchanged until the copy completes.
+    Arrays owned by the returned handle are suitable. Arrays local to the callback are not.
 
     A model with any triangle is validated whole before any of it is accepted: vertex_count,
     triangle_count and material_count must all be non-zero with their pointers non-NULL, every
@@ -442,7 +436,7 @@ typedef struct TglRenderModel {
         chain of nothing is nothing. */
     uint32_t segment_count;
 
-    /*! Metres between consecutive segments' origins along the head's path. Zero for a chain of
+    /*! Metres between consecutive segments' origins in the straight chain. Zero for a chain of
         one - a spacing on a single body refuses the rez - and strictly positive and finite
         otherwise. A worm of icosahedra joined spike to spike sets this to the spike-to-spike
         distance plus the joint's length. */
@@ -732,7 +726,7 @@ typedef struct TglActions {
     /*! There is deliberately no vertical intent. Height is physics' business — gravity, the floor
         and whatever the body ran off — and on a Grid with no water and nothing climbable a vertical
         actuator clamped to zero for every plausible body was a field the Grid read and nothing
-        could act on. `TglSenses::body_vertical_speed` still reports what gravity is doing. */
+        could act on. A body feels support through TglSenses::specific_force and its contacts. */
 
     /*! Loudness of one call emitted this tick, in the unit TglEarView::energy uses: relative to a
         primary neon tube, whose authored strength is 1.0 by definition. Zero is silent, a negative
@@ -800,12 +794,13 @@ typedef struct TglProgramVTable {
     /*! Rezzes one Program onto one body. Returns NULL on failure. Roster thread. Must not be NULL.
 
         `model` is the Program's to fill and the Grid's to validate — see TglRenderModel. The Grid
-        zeroes it before the call and copies what it accepts before the call returns; a Program
-        that leaves it zeroed has no visible body, which is a legitimate body and today's default. */
+        zeroes it before the call and copies the arrays after the return. A Program that leaves
+        it zeroed has no visible body, which is a legitimate body and today's default. */
     TglProgram* (*program_rez)(const TglCreatureDesc* desc, TglRenderModel* model)TGL_NOEXCEPT;
 
-    /*! Called once per tick per live creature, serially, in roster order, on one thread whose
-        identity is fixed for the whole run. Must not block. Must not be NULL. */
+    /*! Called once per live creature for each world tick the host delivers, serially, in roster
+        order, on one thread whose identity is fixed for the whole run. If the host falls behind,
+        TglSenses::tick can jump between calls. Must not block. Must not be NULL. */
     void (*program_tick)(TglProgram* program, const TglSenses* senses, TglActions* actions) TGL_NOEXCEPT;
 
     /*! Derezzes one Program. The handle is invalid afterwards. Roster thread. Must not be NULL. */
