@@ -1349,6 +1349,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A failed recording releases its readback.** The recorder checks the directory and
+  the frame file, including the final flush. A failed open or write now returns a status
+  so that the recorder unmaps the frame before reporting the path and stopping.
+
 - **Check recording and benchmark sizes before building the scene.** The parser refuses
   zero image dimensions and frame counts, and leaves room for ten warm-up frames in a
   benchmark. The chosen device supplies the upper limit on the image dimensions.

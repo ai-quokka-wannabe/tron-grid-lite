@@ -389,8 +389,11 @@ Constructor failures can keep their exceptions. The other cases need different a
 - **Programmer errors, 5** — `AcousticTracer::setEars`, `::record` twice, `::read`, and
   `PostProcess::resize`. Every caller is our own code passing a count it already knows. These are not
   errors at all; they are either assertions or a signature that cannot express the mistake.
-- **Environment failures** — `findMemoryType` and frame output still throw outside constructors.
+- **Environment failures** — `findMemoryType` still throws outside constructors.
 
+- [x] **Frame files.** Recording checks creation of the output directory and each frame,
+      including the final flush. An ordinary write failure returns the mapped memory to the
+      device before the recorder reports which file failed.
 - [x] **Shader files.** `SpirvLib::read` returns the complete words or the reason for refusal,
       with the path. Only the pipeline constructors turn a refusal into an exception.
 - [x] **Argument validation.** The parser checks positive dimensions and frame counts and leaves room
