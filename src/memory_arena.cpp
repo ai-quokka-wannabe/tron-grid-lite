@@ -18,20 +18,7 @@
 #include "vulkan_helpers.hpp"
 #include <algorithm>
 #include <cstddef>
-
-namespace
-{
-
-    //! Rounds `value` up to the next multiple of `alignment`, which must be a power of two.
-    [[nodiscard]] vk::DeviceSize alignUp(vk::DeviceSize value, vk::DeviceSize alignment)
-    {
-        if (alignment <= 1u) {
-            return value;
-        }
-        return ((value + alignment) - 1u) & ~(alignment - 1u);
-    }
-
-} // namespace
+#include <utility>
 
 MemoryArena::MemoryArena(const Device& device, vk::MemoryPropertyFlags properties, vk::DeviceSize block_bytes) :
     m_device(&device),
@@ -43,62 +30,27 @@ MemoryArena::MemoryArena(const Device& device, vk::MemoryPropertyFlags propertie
 
 MemoryArena::Placement MemoryArena::place(const vk::MemoryRequirements& requirements, bool linear)
 {
-    const uint32_t memory_type{VulkanHelpers::findMemoryType(m_device->physicalDevice(), requirements.memoryTypeBits, m_properties)};
+    const auto allocate = [&] {
+        // A resource larger than the preferred block size gets a block sized to fit.
+        const vk::DeviceSize capacity{std::max(m_block_bytes, requirements.size)};
+        VulkanHelpers::Allocation allocation{*m_device, requirements, m_properties, capacity};
+        Block block{};
+        block.m_type_index = allocation.m_type_index;
+        block.m_memory = std::move(allocation.m_memory);
+        block.m_capacity = capacity;
 
-    for (Block& block : m_blocks) {
-        if (block.memory_type_index != memory_type) {
-            continue;
+        // A VkDeviceMemory may be mapped only once, even when several buffers share it.
+        // Freeing the block unmaps it after the last resource has gone.
+        if ((m_properties & vk::MemoryPropertyFlagBits::eHostVisible) == vk::MemoryPropertyFlagBits::eHostVisible) {
+            block.m_mapped = block.m_memory.mapMemory(0u, capacity);
         }
+        return block;
+    };
 
-        vk::DeviceSize offset{alignUp(block.used, requirements.alignment)};
-
-        /*
-            A buffer and an optimally-tiled image may not share a `bufferImageGranularity` page: the
-            driver is entitled to treat that page as belonging entirely to one or the other, and
-            overlapping them is undefined behaviour that no validation layer is obliged to catch.
-
-            Padding to the granularity whenever the kind changes sidesteps the whole question and
-            costs at most one page per transition — and in this renderer there are no transitions at
-            all, because every arena is handed one kind of resource. The code is here so that stays
-            true by construction rather than by everyone remembering.
-        */
-        if (block.occupied && (block.holds_linear != linear)) {
-            offset = alignUp(offset, m_buffer_image_granularity);
-        }
-
-        if ((offset + requirements.size) <= block.capacity) {
-            block.used = offset + requirements.size;
-            block.holds_linear = linear;
-            block.occupied = true;
-            return Placement{.memory = *block.memory, .offset = offset, .mapped = (block.mapped != nullptr) ? (static_cast<std::byte*>(block.mapped) + offset) : nullptr};
-        }
-    }
-
-    // Nothing had room, so take a fresh block — at least big enough for this resource, since a
-    // resource larger than the preferred block size must still be servable.
-    const vk::DeviceSize capacity{std::max(m_block_bytes, requirements.size)};
-
-    Block block{};
-    block.memory_type_index = memory_type;
-    block.memory = vk::raii::DeviceMemory{m_device->get(), vk::MemoryAllocateInfo{.allocationSize = capacity, .memoryTypeIndex = memory_type}};
-    block.capacity = capacity;
-    block.used = requirements.size;
-    block.holds_linear = linear;
-    block.occupied = true;
-
-    /*
-        Mapped once, here, and never unmapped: freeing the memory unmaps it, and Vulkan explicitly
-        permits a mapping to outlive every access to it. Mapping per buffer would be illegal rather
-        than merely wasteful — one `VkDeviceMemory` may be mapped only once, and two buffers sharing
-        a block would each try.
-    */
-    if ((m_properties & vk::MemoryPropertyFlagBits::eHostVisible) == vk::MemoryPropertyFlagBits::eHostVisible) {
-        block.mapped = block.memory.mapMemory(0u, capacity);
-    }
-
-    const Placement placement{.memory = *block.memory, .offset = 0u, .mapped = block.mapped};
-    m_blocks.push_back(std::move(block));
-    return placement;
+    const auto [block, offset] = VulkanHelpers::placeMemory(m_blocks, requirements.memoryTypeBits, requirements.size, requirements.alignment, linear,
+        m_buffer_image_granularity, allocate);
+    void* const mapped{(block.m_mapped != nullptr) ? (static_cast<std::byte*>(block.m_mapped) + offset) : nullptr};
+    return Placement{.memory = *block.m_memory, .offset = offset, .mapped = mapped};
 }
 
 void MemoryArena::bind(const vk::raii::Image& image)

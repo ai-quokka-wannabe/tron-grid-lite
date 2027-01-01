@@ -128,3 +128,8 @@ add_test(NAME audio_tests COMMAND audio_tests)
 # Only the argument parser runs. No Vulkan instance or display is needed.
 add_test(NAME watch_arguments COMMAND ${CMAKE_COMMAND} "-DGRID=$<TARGET_FILE:${PROJECT_NAME}>" -P "${CMAKE_CURRENT_SOURCE_DIR}/watch_arguments.cmake")
 add_test(NAME render_arguments COMMAND ${CMAKE_COMMAND} "-DGRID=$<TARGET_FILE:${PROJECT_NAME}>" -P "${CMAKE_CURRENT_SOURCE_DIR}/render_arguments.cmake")
+
+# A device with no suitable memory can be described by a few property masks.
+add_executable(memory_type_tests memory_type_tests.cpp)
+target_link_libraries(memory_type_tests PRIVATE testing)
+add_test(NAME memory_type_tests COMMAND memory_type_tests)

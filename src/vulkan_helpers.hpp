@@ -17,9 +17,12 @@
 
 #include "device.hpp"
 #include "memory_arena.hpp"
+#include "memory_type.hpp"
 #include <vulkan/vulkan_raii.hpp>
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -49,27 +52,29 @@ namespace VulkanHelpers
     };
 
     /*!
-        Returns the index of a memory type satisfying both the resource's requirements and the
-        requested properties.
-
-        \param physical_device Device whose memory heaps are searched.
-        \param type_bits Bitmask from the resource's `vk::MemoryRequirements`.
-        \param required Properties the memory must have, such as host-visible and host-coherent.
-        \return Index into the device's memory type array.
-        \throws std::runtime_error when no memory type qualifies.
+        A device allocation and the type the device supplied. Both the arena and the short-lived
+        transfer buffers need the same choice. Only construction requires it to succeed.
     */
-    [[nodiscard]] inline uint32_t findMemoryType(const vk::raii::PhysicalDevice& physical_device, uint32_t type_bits, vk::MemoryPropertyFlags required)
-    {
-        const vk::PhysicalDeviceMemoryProperties properties{physical_device.getMemoryProperties()};
-
-        for (uint32_t index{0u}; index < properties.memoryTypeCount; ++index) {
-            if (((type_bits & (1u << index)) != 0u) && ((properties.memoryTypes[index].propertyFlags & required) == required)) {
-                return index;
+    struct Allocation {
+        Allocation(const Device& device, const vk::MemoryRequirements& requirements, vk::MemoryPropertyFlags required, vk::DeviceSize minimum_bytes = 0u)
+        {
+            const vk::PhysicalDeviceMemoryProperties properties{device.physicalDevice().getMemoryProperties()};
+            const std::optional<uint32_t> selected{
+                findMemoryType(properties.memoryTypeCount, requirements.memoryTypeBits, static_cast<uint32_t>(required), [&](const uint32_t index) {
+                    return static_cast<uint32_t>(properties.memoryTypes[index].propertyFlags);
+                })};
+            if (!selected.has_value()) {
+                throw std::runtime_error{"No memory type satisfies the requested properties."};
             }
+
+            m_type_index = *selected;
+            m_memory = vk::raii::DeviceMemory{
+                device.get(), vk::MemoryAllocateInfo{.allocationSize = std::max(requirements.size, minimum_bytes), .memoryTypeIndex = m_type_index}};
         }
 
-        throw std::runtime_error{"No memory type satisfies the requested properties."};
-    }
+        uint32_t m_type_index{0u}; //!< Index into the physical device's memory types.
+        vk::raii::DeviceMemory m_memory{nullptr}; //!< The allocation itself.
+    };
 
     /*!
         Uploads bytes into a fresh device-local storage buffer through a staging copy.
@@ -98,11 +103,8 @@ namespace VulkanHelpers
         const vk::raii::Buffer staging_buffer{
             device.get(), vk::BufferCreateInfo{.size = bytes, .usage = vk::BufferUsageFlagBits::eTransferSrc, .sharingMode = vk::SharingMode::eExclusive}};
 
-        const vk::MemoryRequirements staging_requirements{staging_buffer.getMemoryRequirements()};
-        const vk::raii::DeviceMemory staging_memory{device.get(),
-            vk::MemoryAllocateInfo{.allocationSize = staging_requirements.size,
-                .memoryTypeIndex = findMemoryType(device.physicalDevice(), staging_requirements.memoryTypeBits,
-                    vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent)}};
+        const Allocation staging{device, staging_buffer.getMemoryRequirements(), vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent};
+        const vk::raii::DeviceMemory& staging_memory{staging.m_memory};
         staging_buffer.bindMemory(*staging_memory, 0u);
 
         void* mapped{staging_memory.mapMemory(0u, bytes)};

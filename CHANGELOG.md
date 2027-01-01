@@ -763,6 +763,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Ask for a compatible memory type before allocating.** The query can report that no type fits
+  without throwing. Uploads, recording and arena blocks use the same allocation constructor.
+  A resource can reuse any block whose type it allows and whose arena supplies the required flags.
+
 - **A shader read returns words or a reason.** A missing file, an invalid size, a short
   read and a wrong first word still name the file. The pipeline constructors decide when
   to throw. A short read can now be tested without racing a file change on disk.
