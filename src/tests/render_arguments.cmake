@@ -40,3 +40,12 @@ check_render_arguments("--frames exceeds" --frames 4294967286 --benchmark)
 check_render_arguments("--frames exceeds" --benchmark --frames 4294967295)
 check_render_arguments(accepted --benchmark --frames 4294967285)
 check_render_arguments(accepted --record --frames 4294967295)
+
+# The populated flight is a benchmark only. Never change a recording or a verification run.
+check_render_arguments(accepted --benchmark --benchmark-creatures)
+check_render_arguments(accepted --benchmark-creatures --benchmark)
+check_render_arguments("--benchmark-creatures requires --benchmark" --benchmark-creatures)
+foreach(mode IN ITEMS --record --debug --window --verify-senses --verify-scene --verify-acoustics --list-programs --list-gpus)
+    check_render_arguments("--benchmark-creatures requires --benchmark" --benchmark --benchmark-creatures ${mode})
+endforeach()
+check_render_arguments("--benchmark-creatures requires --benchmark" --benchmark --program example --benchmark-creatures)

@@ -231,8 +231,8 @@ void Tracer::writeDescriptorSets()
         const vk::DescriptorBufferInfo triangles_info{.buffer = m_world->triangles(), .offset = 0u, .range = vk::WholeSize};
         const vk::DescriptorBufferInfo materials_info{.buffer = *m_materials.buffer, .offset = 0u, .range = vk::WholeSize};
 
-        // The live view's slot traces its own moving placements; every other mode traces the
-        // world's static upload, byte for byte the buffer the reference digest has always seen.
+        // A non-zero capacity selects staged placements, including the populated
+        // benchmark's single upload to slot zero. Otherwise bind the static world.
         const vk::DescriptorBufferInfo instances_info{
             .buffer = hasDynamicInstances() ? *m_dynamic_instances[frame] : m_world->instances(), .offset = 0u, .range = vk::WholeSize};
 
@@ -354,7 +354,7 @@ void Tracer::record(const vk::raii::CommandBuffer& command_buffer, uint32_t fram
         .resolution_x = m_extent.width,
         .resolution_y = m_extent.height,
         .max_bounces = max_bounces,
-        .instance_count = hasDynamicInstances() ? m_dynamic_counts[frame_slot] : m_world->instanceCount(),
+        .instance_count = instanceCount(frame_slot),
         .reflection_attenuation = reflection_attenuation};
 
     command_buffer.pushConstants<TracePushConstants>(*m_pipeline_layout, vk::ShaderStageFlagBits::eCompute, 0u, {push});

@@ -22,6 +22,7 @@
 #include "../orbs.hpp"
 #include "../roster.hpp"
 #include "../stage.hpp"
+#include "../world_definition.hpp"
 #include "../world_stage.hpp"
 #include <bvh/bvh.hpp>
 #include <math/vector.hpp>
@@ -80,6 +81,37 @@ TEST_CASE(the_empty_world_is_the_grid_alone)
     TEST_CHECK_EQUAL(records.size(), 1u);
     TEST_CHECK_EQUAL(records.front().node_offset, 0u);
     TEST_CHECK(records.front().node_count > 0u);
+}
+
+TEST_CASE(the_benchmark_stands_ten_distinct_bodies_on_the_terraces)
+{
+    const WorldStageLib::WorldStage stage{makeLittleGrid(), makeLittleMaterials(), 10u};
+    const std::vector<WorldClientLib::InterpolatedCreature> creatures{WorldStageLib::benchmarkCreatures()};
+    const std::vector<BvhLib::InstanceRecord> records{stage.records(creatures)};
+    TEST_CHECK_EQUAL(creatures.size(), 10u);
+    TEST_CHECK_EQUAL(records.size(), 11u);
+    constexpr float X[]{-9.0f, -5.0f, -1.0f, 3.0f, 7.0f};
+    constexpr float Z[]{-5.0f, 5.0f};
+    constexpr float EDGE{0.5f * static_cast<float>(GRID_FLOOR_CONFIG.cells) * GRID_FLOOR_CONFIG.cell_size};
+
+    for (std::size_t index{0u}; index < creatures.size(); ++index) {
+        const WorldClientLib::InterpolatedCreature& creature{creatures[index]};
+        TEST_CHECK_EQUAL(creature.creature_id, index + 1u);
+        TEST_CHECK_EQUAL(creature.segment_count, 1u);
+        const BvhLib::InstanceRecord& body{records.at(index + 1u)};
+        TEST_CHECK_EQUAL(body.node_offset, records.front().node_count);
+        TEST_CHECK(body.node_count > 0u);
+        const float x{body.to_world_row0.w};
+        const float z{body.to_world_row2.w};
+        TEST_CHECK_EQUAL(x, X[index % 5u]);
+        TEST_CHECK_EQUAL(z, Z[index / 5u]);
+        TEST_CHECK((body.bounds_min.x >= -EDGE) && (body.bounds_max.x <= EDGE));
+        TEST_CHECK((body.bounds_min.z >= -EDGE) && (body.bounds_max.z <= EDGE));
+        TEST_CHECK_EQUAL(body.to_world_row1.w, gridMeshHeight(x, z, GRID_FLOOR_CONFIG) + RosterLib::BODY_HALF_HEIGHT);
+        for (std::size_t earlier{1u}; earlier <= index; ++earlier) {
+            TEST_CHECK((x != records[earlier].to_world_row0.w) || (z != records[earlier].to_world_row2.w));
+        }
+    }
 }
 
 TEST_CASE(a_creature_stands_in_the_placeholder_body_at_its_pose)

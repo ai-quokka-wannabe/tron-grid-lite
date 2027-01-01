@@ -41,6 +41,9 @@
 namespace WorldStageLib
 {
 
+    //! Ten single-segment creatures standing on the Grid for the benchmark flight.
+    [[nodiscard]] std::vector<WorldClientLib::InterpolatedCreature> benchmarkCreatures();
+
     class WorldStage {
     public:
         /*!

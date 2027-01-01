@@ -513,6 +513,10 @@ int benchmark(const Device& device, Tracer& tracer, PostProcess& post_process, L
         command_buffer.reset();
         command_buffer.begin(vk::CommandBufferBeginInfo{.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
 
+        if (frame == WARM_UP_FRAMES) {
+            const uint32_t count{tracer.instanceCount(0u)};
+            logger.logInfo("First timed dispatch: " + std::to_string(count) + ((count == 1u) ? " instance record." : " instance records."));
+        }
         profiler.resetFrame(command_buffer, 0u);
         profiler.begin(command_buffer, 0u, GpuPass::Frame);
 
@@ -1480,6 +1484,7 @@ int main(int argc, char** argv)
         bool verify_scene{false};
         bool verify_senses{false};
         bool benchmarking{false};
+        bool benchmark_creatures{false};
 
         /*
             Which GPU to run on, overriding the score.
@@ -1569,6 +1574,8 @@ int main(int argc, char** argv)
                 verify_senses = true;
             } else if (argument == "--benchmark") {
                 benchmarking = true;
+            } else if (argument == "--benchmark-creatures") {
+                benchmark_creatures = true;
             } else if (argument == "--gpu") {
                 preferred_gpu = value();
             } else if (argument == "--list-gpus") {
@@ -1602,6 +1609,12 @@ int main(int argc, char** argv)
             }
         }
 
+        if (benchmark_creatures
+            && (!benchmarking || recording || wants_window || wants_debug_view || verify_acoustics || verify_scene || verify_senses || list_gpus || list_programs
+                || (!program.identifier().empty()))) {
+            throw std::runtime_error{"--benchmark-creatures requires --benchmark as the only run mode."};
+        }
+
         if ((recording || benchmarking) && ((record_width == 0u) || (record_height == 0u) || (record_frames == 0u))) {
             const std::string option{(record_width == 0u) ? "--width" : ((record_height == 0u) ? "--height" : "--frames")};
             throw std::runtime_error{option + " must be positive."};
@@ -1633,7 +1646,7 @@ int main(int argc, char** argv)
             && program.identifier().empty()) {
             logger.logInfo("Nothing to do. Pass [host:port] --window to watch the world (--mute for no sound), --replay <disk> to play a Disk back, [host:port] "
                            "--program <name> [--ticks N] to host a creature, --watch <name> to sense without acting, --debug to inspect the stage, or --record, "
-                           "--benchmark, --verify-acoustics, --verify-scene, --verify-senses, --list-gpus, --list-programs.");
+                           "--benchmark [--benchmark-creatures], --verify-acoustics, --verify-scene, --verify-senses, --list-gpus, --list-programs.");
             return EXIT_SUCCESS;
         }
 
@@ -1812,14 +1825,11 @@ int main(int argc, char** argv)
         }
 
         /*
-            The window's world. The live view stands creatures on the Grid, so its world carries
-            the placeholder body's geometry too and its placements move each telling; every other
-            mode — the debug view, `--record`, `--benchmark` — renders the bare Grid, uploaded
-            once, and nothing in it ever moves. That split is what keeps the reference digest's
-            world byte-for-byte the world it has always hashed.
+            The live view and the populated benchmark share the spectator's stage. The debug
+            view, the reference recording and the ordinary benchmark use the bare Grid.
         */
         std::unique_ptr<WorldStageLib::WorldStage> world_stage;
-        if (world_client != nullptr) {
+        if ((world_client != nullptr) || benchmark_creatures) {
             world_stage = std::make_unique<WorldStageLib::WorldStage>(bvh, makeMaterials(), LNK_TICK_STATE_MAX_CREATURES);
         }
 
@@ -1838,6 +1848,12 @@ int main(int argc, char** argv)
         }
 
         if (benchmarking) {
+            if (benchmark_creatures) {
+                // This flight uses slot zero throughout. Its placements never change.
+                const std::vector<WorldClientLib::InterpolatedCreature> creatures{WorldStageLib::benchmarkCreatures()};
+                tracer->stageInstances(0u, world_stage->records(creatures));
+                logger.logInfo("Benchmark scene: " + std::to_string(creatures.size()) + " stationary creatures in the spectator's placeholder bodies.");
+            }
             return benchmark(device, *tracer, post_process, logger, record_width, record_height, record_frames);
         }
 
