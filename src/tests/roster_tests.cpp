@@ -220,8 +220,8 @@ TEST_CASE(a_model_offered_at_rez_arrives_whole)
     /*
         The one field in the interface the Program authors rather than receives: the modelled
         fixture offers a four-vertex pyramid with a glowing tail, and what the Grid keeps must be
-        exactly what was offered — counts, indices and values alike — because the ABI's arrays die
-        with the rez call and this copy is the shape's whole survival.
+        exactly what was offered — counts, indices and values alike. The Program keeps the arrays
+        valid and unchanged until the Grid has copied them after program_rez returns.
     */
     RosterLib::Roster roster{fixtureDirectory(), "tgl_driver_modelled", 1u, flatGround()};
     const RosterLib::CreatureModel& model{roster.creatures().front().model};

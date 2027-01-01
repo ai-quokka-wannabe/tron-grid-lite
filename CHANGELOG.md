@@ -1340,6 +1340,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Start a first host from a clean clone.** The quick start now fetches Link. The running
+  guide says where to create `programs/` and where Master Control listens. The Program
+  guide and header describe articulated chains and the senses the Grid delivers today.
+
 - **Keep the spectator on the world's clock.** Repeated and older snapshots cannot move
   the picture backwards. Each sound keeps the velocity from its own tick for Doppler.
   A Disk starting at tick zero now gives that first picture its full time on screen.

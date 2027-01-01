@@ -139,9 +139,7 @@ Two obligations the returned pointer carries, both of which this document owes a
 below does not cover:
 
 - **The vtable has static storage duration and must remain valid until `library_shutdown` returns.**
-  Every other pointer in this interface is borrowed for the call only; this one is not, and a
-  Program returning the address of a temporary is conforming by the text of § Rules and dangling in
-  fact for the whole run.
+  The Grid retains the pointer across calls. A temporary table would leave it dangling.
 - **All five members must be non-NULL.** The Grid checks each one at load, refuses the library and
   names the missing member. That is the highest defensive value per line available anywhere in this
   boundary, for the plain reason that § Writing a Program instructs authors to hand-write the
@@ -671,6 +669,10 @@ creature's mesh would couple its releases to every body ever modelled. A Program
 Grid with its own appearance, which is the oldest sentence in the fiction this project is named
 for.
 
+The Grid reads the model arrays **after** `program_rez` returns. Keep them alive and unchanged
+until the Grid has copied them. Storage owned by the returned handle works. Local arrays on the
+callback's stack expire too soon.
+
 **The Grid keeps what it must.** The material model is the Grid's — a body is built of the same
 mirror, glow and glass every surface of the Grid is, and nothing in the model can express a
 texture because nothing on the Grid can. The frame is the body frame, in metres, one rigid piece
@@ -680,26 +682,15 @@ or a chain that lies about itself refuses the rez outright — accepted entire o
 because a silent repair would ship a body its author never saw, and a poisoned hierarchy fails
 somewhere else entirely on behalf of every creature at once.
 
-**A body may be a chain (ABI v7, the owner's ruling of 2026-08-26).** The model declares
-`segment_count` — the head counted, one to `TGL_SEGMENTS_MAX` — and `segment_spacing`, the
-metres between consecutive segments' origins along the head's path; every segment wears this one
-mesh. The head is the rigid body the world's physics steps. Every trailing segment is *kinematic
-trail*: Master Control places it one spacing further back along the path the head actually
-walked, so the chain bends where the head turned and undulates as the User weaves — nothing is
-articulated, nothing is solved, and TOPOLOGY.md's deferred rigid-body solver stays deferred. The
-joint between two segments is the model's own business: a stub on each of the two spikes that
-meet, authored into the mesh, so the wire carries poses and nothing else. A single body declares
-one segment and no spacing; a chain declares a positive one; anything else refuses the rez.
+**A body may be a chain.** The model declares `segment_count`, including the head, and
+`segment_spacing`, the distance in metres between adjacent origins in the straight chain.
+A single body has zero spacing. A chain has positive spacing and at most
+`TGL_SEGMENTS_MAX` segments, all wearing one mesh. Master Control solves every rigid segment
+and the servo at each joint. A Program sends `joint_targets` and feels the resulting
+`joint_angles` and `joint_torques`. See [how the undulation propels the body](TOPOLOGY.md#the-undulation-propels).
 
-*That was the chain until the owner's third ruling (2026-08-28).* Since master-control's Etape 8
-the chain is articulated and solved: every segment is a rigid body, a servo at every joint holds
-the angle the Program's `joint_targets` ask for (ABI 8) — the gait is the Program's — and the
-joints report back as `joint_angles` and `joint_torques` (ABI 9 and 10). The deferred solver came
-with it; see [TOPOLOGY.md § The undulation propels](TOPOLOGY.md#the-undulation-propels). The
-joint's geometry is still the mesh's own, and the chain is still validated as above.
-
-**Offering no model is a legitimate body, and it is today's default.** A zeroed model is a creature
-with no visible shape, exactly what every body has been until now.
+**Offering no model is legitimate.** A zeroed model leaves a single body without a mesh.
+The spectator draws a placeholder for it.
 
 **"A Program is never handed a diagram of its own body" survives unchanged.** The Grid still tells
 a Program nothing about its shape, and the senses still report only what the body feels and sees.
@@ -734,12 +725,11 @@ the Grid's.
   `TGL_ABI_VERSION` names as a bump: a threading promise widened or narrowed.
 - `library_init`, `program_rez`, `program_derez` and `library_shutdown` are called from a single
   thread with no other Program call in flight.
-- `program_tick` **must not block.** The reason is not a tick budget — there is no budget and
-  nothing here runs on a clock. It is that a blocking Program stalls the whole Grid permanently, and
-  the Grid cannot kill the thread without corrupting the process. A merely *slow* Program is a
-  non-problem: `dt_seconds` is supplied, nothing is dropped and no quality degrades. A Program that
-  needs long-running work must do it on its own thread and let `program_tick` read the most recent
-  result.
+- `program_tick` **must not block.** Master Control keeps stepping the world while a Program
+  thinks. After draining the wire the host waits until the newest snapshot has every
+  owner's letter. A newer row can displace a complete telling, so `TglSenses::tick`
+  can jump. It carries the world tick. The fixed `dt_seconds` is the duration of one world
+  step. Move long-running work onto a separate thread and copy any inputs before returning.
 - A Program may create its own threads, windows and files. The Grid neither knows nor cares. It
   provides no logging facility and no debug display to Programs; a Program that wants to visualise
   its own state opens its own window.
@@ -1117,7 +1107,8 @@ member TglSenses eyes 8 8
 
 A language with a runtime — Go, Haskell, OCaml, Swift — starts that runtime inside the library, which
 is fine, but `program_tick` runs on the Grid's tick thread and must not block. A garbage collection
-pause inside a tick is a tick the whole Grid waits for.
+pause holds up this host while Master Control keeps stepping the world. The next callback
+can skip world ticks. For example, calls at 101 and 104 count as two towards `--ticks 2`.
 
 ---
 

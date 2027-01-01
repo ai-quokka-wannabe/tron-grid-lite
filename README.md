@@ -185,8 +185,10 @@ a Program works inside and provides it no display. `[host:port] --program <name>
 Program's creature in Master Control's world: the body is rezzed over the wire with the render model
 the Program offered, the senses are answered from the world's telling and the owner's letter (its
 feel: specific force, footing, contacts), and every intent goes back for the world's physics to
-judge. The host has no clock of its own - the world is the clock - and `--ticks N` bounds a run to
-N world ticks before leaving politely. Watch it from a second instance with `--window`.
+judge. The world keeps its own clock. Omit `--ticks` or use `--ticks 0` to stay until the
+world ends. With a positive `--ticks N` the host leaves after N calls to the
+Program. World tick numbers can jump between calls when the host falls behind. Watch from
+a second instance with `--window`.
 
 **A Program is named, never pathed.** Programs live in `programs/` beside the executable — as many
 as you like — and a name selects one. `--list-programs` reports what is there and which of it the
@@ -195,7 +197,7 @@ Grid would accept:
 ```text
 Programs in .../programs: 3.
   tgl_broken_wrong_version - UNUSABLE. Program "tgl_broken_wrong_version": was built against
-             ABI version 12 and this Grid speaks version 11. Rebuild the Program against this header.
+             ABI version 13 and this Grid speaks version 12. Rebuild the Program against this header.
   tgl_driver_modelled - USABLE, ABI version 12, vtable 48 bytes. Run with --program tgl_driver_modelled.
   tgl_driver_steady - USABLE, ABI version 12, vtable 48 bytes. Run with --program tgl_driver_steady.
 ```
@@ -207,7 +209,8 @@ rather than left out.
 
 `--list-programs` needs no device; hosting does, for the eyes.
 
-The name may contain letters, digits, underscore and hyphen only. That alphabet has no dot and no
+Use 1 to 64 ASCII characters, starting with a letter or digit. The remaining characters may
+be ASCII letters, digits, underscores or hyphens. That alphabet has no dot and no
 separator in it, so a name cannot reach out of that directory — which matters because the roster
 will one day come from a configuration file, and a configuration file is something a downloaded
 creature pack can write.
@@ -218,9 +221,10 @@ The modes below answer a question rather than drawing a picture. The three `--ve
 `--benchmark` need a device but no display, and **the verification modes run in CI on every push**
 against lavapipe, Mesa's software Vulkan driver — so a traversal regression is caught by a machine
 rather than by somebody remembering to look. Only `--benchmark` still wants real hardware, which is
-right: it measures a GPU. The Program modes at the end of the table need no device at all.
+right: it measures a GPU. Only `--list-programs` in the table runs without a device.
 
-All of them also run over SSH or on a machine with no monitor attached.
+The verification modes and benchmark run without a monitor. Replay opens a window,
+and a Program that opens its own panel also needs a display.
 
 | Command | Question |
 |---------|----------|

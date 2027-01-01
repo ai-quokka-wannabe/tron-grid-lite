@@ -111,8 +111,8 @@ namespace RosterLib
     /*!
         A body's validated shape, copied out of the Program's borrowed `TglRenderModel` at rez.
 
-        Owned storage rather than borrowed pointers, because the ABI's arrays die with the rez call
-        and the shape has to outlive every tick. Kept in the ABI's own element types so that what
+        The Grid copies the Program's arrays immediately after program_rez returns. Its own copy
+        lives for the whole run. Kept in the ABI's own element types so that what
         was accepted is exactly what was offered; the world's triangle form is derived from this
         when the body is staged into the scene, not here, because staging owes the world global
         material indices this struct cannot know.
@@ -122,8 +122,8 @@ namespace RosterLib
         std::vector<TglRenderTriangle> triangles;
         std::vector<TglRenderMaterial> materials;
 
-        //! The chain this mesh dresses: segments, the head counted, and their spacing along the
-        //! head's path. One and zero for a single rigid body, which is what a bodiless model is too.
+        //! Count the head and measure between consecutive origins when the chain lies straight.
+        //! A single rigid body has one segment and zero spacing, as does a bodiless model.
         uint32_t segment_count{1u};
         float segment_spacing{0.0f};
 
