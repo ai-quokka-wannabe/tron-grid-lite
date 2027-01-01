@@ -16,7 +16,7 @@
 #pragma once
 
 #include "link_library.hpp"
-
+#include <math/vector.hpp>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -66,6 +66,12 @@ namespace WorldClientLib
         {
             return triangles.empty();
         }
+    };
+
+    //! A sound with the velocity its source had when the world sounded it.
+    struct SoundEvent {
+        LnkEvent m_event{};
+        MathLib::Vec3 m_source_velocity{};
     };
 
     //! One creature as the world last told it, with the previous telling kept for interpolation.
@@ -135,9 +141,13 @@ namespace WorldClientLib
             broadcast is a full snapshot, so a creature absent from it is gone), EVENT queues
             for the ears, DEREZ removes. Never blocks. Throws when the world is over — BYE, a
             closed connection, or a frame the contract refuses — because a spectator with no
-            world has nothing left to watch.
+            world has nothing left to watch. Replay uses one clock reading for the whole poll.
+            Returns true only if a fresh snapshot started a new blend.
         */
-        void poll();
+        bool poll(std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
+
+        //! Fraction of a tick since the last accepted snapshot. A departure alone cannot restart it.
+        [[nodiscard]] float blendFraction(std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) const noexcept;
 
         [[nodiscard]] const LnkWelcome& welcome() const noexcept
         {
@@ -156,7 +166,7 @@ namespace WorldClientLib
             return m_replay.has_value();
         }
 
-        //! The newest tick the world has told; the WELCOME's tick until the first TICK_STATE.
+        //! The newest tick named by WELCOME, an accepted snapshot or a departure.
         [[nodiscard]] std::uint64_t tick() const noexcept
         {
             return m_tick;
@@ -175,8 +185,10 @@ namespace WorldClientLib
         */
         [[nodiscard]] std::vector<InterpolatedCreature> interpolated(float alpha) const;
 
-        //! Everything EVENT delivered since the last drain, oldest first.
-        [[nodiscard]] std::vector<LnkEvent> drainEvents();
+        //! Sounds accepted since the last drain, oldest first. An event must match the current
+        //! tick and its accepted snapshot. A departed creature keeps its velocity for that
+        //! snapshot only. A sound from an orb has zero velocity.
+        [[nodiscard]] std::vector<SoundEvent> drainEvents();
 
         //! The newest row for a creature, or null for one the world does not hold.
         [[nodiscard]] const LnkCreatureState* newest(std::uint32_t creature_id) const noexcept
@@ -214,26 +226,27 @@ namespace WorldClientLib
         LnkClient* m_connection{nullptr};
         LnkWelcome m_welcome{};
         std::uint64_t m_tick{0u};
+        //! WELCOME and DEREZ can name a tick before the first snapshot for it arrives.
+        std::optional<std::uint64_t> m_last_telling;
+        std::chrono::steady_clock::time_point m_telling_arrived{};
+        std::unordered_map<std::uint32_t, MathLib::Vec3> m_departed_velocities;
         std::unordered_map<std::uint32_t, CreatureTrack> m_creatures;
         std::vector<LnkFoodState> m_foods;
-        std::vector<LnkEvent> m_events;
+        std::vector<SoundEvent> m_events;
         std::unordered_map<std::uint32_t, Body> m_bodies;
         std::uint64_t m_bodies_generation{0u};
 
-        //! A telling read ahead of its time, held whole until the clock reaches its tick.
-        struct PendingTelling {
-            LnkTickStateHeader header{};
-            std::vector<LnkCreatureState> rows;
-            std::vector<LnkFoodState> foods;
-        };
-        //! The pacing of a replay: when playback began, and the Disk's first tick.
+        //! Pace the Disk from the first accepted snapshot. A pending view borrows its rows
+        //! until the next Link poll, which waits until the view has been applied.
         struct Replay {
-            std::chrono::steady_clock::time_point began{};
-            std::uint64_t first_tick{0u};
-            std::optional<PendingTelling> pending;
+            std::chrono::steady_clock::time_point m_began{};
+            std::optional<std::uint64_t> m_first_tick;
+            std::optional<LnkMessageView> m_pending;
         };
         std::optional<Replay> m_replay;
         bool m_ended{false};
+
+        void drainMessages(std::chrono::steady_clock::time_point now);
 
         //! One message applied to the picture; shared by the live and the replayed paths.
         void apply(const LnkMessageView& view);
