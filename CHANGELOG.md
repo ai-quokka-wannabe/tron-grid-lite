@@ -763,6 +763,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A shader read returns words or a reason.** A missing file, an invalid size, a short
+  read and a wrong first word still name the file. The pipeline constructors decide when
+  to throw. A short read can now be tested without racing a file change on disk.
+
 - **The heat and taste designs carry their built figures.** `docs/THERMORECEPTION.md` gives air's thermal diffusivity
   as Incropera's 22.5e-6 m^2/s at 300 K (it said "about 2.2e-5") and the Grid's 451.6 m^2/s, as master-control#90 built
   them; `docs/CHEMORECEPTION.md` gives salt's 1.611e-9 m^2/s and a taste's spread of about 2.8 m a minute (it said

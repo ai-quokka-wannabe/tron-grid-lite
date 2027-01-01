@@ -17,12 +17,14 @@
 
 #include <cstdint>
 #include <fstream>
-#include <stdexcept>
+#include <istream>
 #include <string>
+#include <utility>
 #include <vector>
 
 /*!
-    Reading a compiled shader off disk, and refusing anything that is not one.
+    Reading a compiled shader from disk. The reader checks the length and magic word.
+    The build validates the instructions.
 
     **Nothing here mentions Vulkan**, and that is what the file is for. Loading a shader is file I/O
     and four validity questions; the answers are the same whether a device exists or not. Sitting
@@ -36,50 +38,41 @@ namespace SpirvLib
     //! First word of every SPIR-V module, little-endian.
     inline constexpr uint32_t SPIRV_MAGIC{0x07230203u};
 
-    /*!
-        Reads a SPIR-V module and returns its words.
+    //! All the words or a refusal naming the file. A refusal never carries partial words.
+    struct ReadResult {
+        std::vector<uint32_t> m_words;
+        std::string m_error;
+    };
 
-        Four ways this refuses, and each one is a mistake somebody actually makes: the path is wrong,
-        the file is not a whole number of 32-bit words, the read came up short, or the file is
-        perfectly valid and simply is not SPIR-V.
-
-        \param path Path to a compiled `.spv` module.
-        \return The module's words, at least one.
-        \throws std::runtime_error with the path in the message, for any of the four.
-    */
-    [[nodiscard]] inline std::vector<uint32_t> read(const std::string& path)
+    //! Reads the measured number of bytes from the start of a module.
+    [[nodiscard]] inline ReadResult readWords(std::istream& input, const std::streamsize size_bytes, const std::string& path)
     {
-        std::ifstream file{path, std::ios::binary | std::ios::ate};
-        if (!file.is_open()) {
-            throw std::runtime_error{"Failed to open SPIR-V module: " + path};
-        }
-
-        const std::streamsize size_bytes{file.tellg()};
         if ((size_bytes <= 0) || ((size_bytes % 4) != 0)) {
-            throw std::runtime_error{"SPIR-V module has an invalid size: " + path};
+            return {{}, "SPIR-V module has an invalid size: " + path};
         }
 
         std::vector<uint32_t> words(static_cast<size_t>(size_bytes) / 4u);
-        file.seekg(0);
-        file.read(reinterpret_cast<char*>(words.data()), size_bytes);
-
-        /*
-            The read has to be checked. std::vector value-initialises, so a short read leaves a
-            silently zero-filled tail while the full size is still reported to vkCreateShaderModule.
-            A release build has no validation layer to reject the result, so the driver's SPIR-V
-            parser consumes the zeros — a hang or a crash instead of the clean error this function
-            is otherwise built to produce.
-        */
-        if (file.gcount() != size_bytes) {
-            throw std::runtime_error{"Truncated SPIR-V module: " + path};
+        input.read(reinterpret_cast<char*>(words.data()), size_bytes);
+        // A short read leaves a zero-filled tail. The driver would take those zeros for instructions.
+        if (input.gcount() != size_bytes) {
+            return {{}, "Truncated SPIR-V module: " + path};
         }
-
-        // The magic number catches the likelier mistake of pointing at the wrong file entirely.
         if (words.front() != SPIRV_MAGIC) {
-            throw std::runtime_error{"Not a SPIR-V module: " + path};
+            return {{}, "Not a SPIR-V module: " + path};
         }
+        return {std::move(words), {}};
+    }
 
-        return words;
+    //! Reports ordinary file errors to the caller. A pipeline constructor decides whether it can continue.
+    [[nodiscard]] inline ReadResult read(const std::string& path)
+    {
+        std::ifstream file{path, std::ios::binary | std::ios::ate};
+        if (!file.is_open()) {
+            return {{}, "Failed to open SPIR-V module: " + path};
+        }
+        const std::streamsize size_bytes{file.tellg()};
+        file.seekg(0);
+        return readWords(file, size_bytes, path);
     }
 
 } // namespace SpirvLib

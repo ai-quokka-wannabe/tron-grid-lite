@@ -124,14 +124,20 @@ PostProcess::PostProcess(const Device& device, uint32_t frames_in_flight, const 
         vk::PipelineLayoutCreateInfo{
             .setLayoutCount = 1u, .pSetLayouts = &*m_postprocess_layout, .pushConstantRangeCount = 1u, .pPushConstantRanges = &postprocess_range}};
 
-    const std::vector<uint32_t> bloom_code{SpirvLib::read(bloom_shader_path)};
+    const auto [bloom_code, bloom_error]{SpirvLib::read(bloom_shader_path)};
+    if (!bloom_error.empty()) {
+        throw std::runtime_error{bloom_error};
+    }
     const vk::raii::ShaderModule bloom_module{m_device->get(), vk::ShaderModuleCreateInfo{.codeSize = bloom_code.size() * sizeof(uint32_t), .pCode = bloom_code.data()}};
 
     m_extract_pipeline = makeComputePipeline(m_device->get(), bloom_module, "bloomExtractMain", m_bloom_pipeline_layout);
     m_downsample_pipeline = makeComputePipeline(m_device->get(), bloom_module, "bloomDownsampleMain", m_bloom_pipeline_layout);
     m_upsample_pipeline = makeComputePipeline(m_device->get(), bloom_module, "bloomUpsampleMain", m_bloom_pipeline_layout);
 
-    const std::vector<uint32_t> postprocess_code{SpirvLib::read(postprocess_shader_path)};
+    const auto [postprocess_code, postprocess_error]{SpirvLib::read(postprocess_shader_path)};
+    if (!postprocess_error.empty()) {
+        throw std::runtime_error{postprocess_error};
+    }
     const vk::raii::ShaderModule postprocess_module{
         m_device->get(), vk::ShaderModuleCreateInfo{.codeSize = postprocess_code.size() * sizeof(uint32_t), .pCode = postprocess_code.data()}};
 

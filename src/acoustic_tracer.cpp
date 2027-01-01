@@ -177,7 +177,10 @@ AcousticTracer::AcousticTracer(const Device& device, const World& world, const s
     m_pipeline_layout = vk::raii::PipelineLayout{m_device->get(),
         vk::PipelineLayoutCreateInfo{.setLayoutCount = 1u, .pSetLayouts = &*m_set_layout, .pushConstantRangeCount = 1u, .pPushConstantRanges = &push_range}};
 
-    const std::vector<uint32_t> code{SpirvLib::read(shader_path)};
+    const auto [code, error]{SpirvLib::read(shader_path)};
+    if (!error.empty()) {
+        throw std::runtime_error{error};
+    }
     const vk::raii::ShaderModule module{m_device->get(), vk::ShaderModuleCreateInfo{.codeSize = code.size() * sizeof(uint32_t), .pCode = code.data()}};
 
     m_pipeline = vk::raii::Pipeline{m_device->get(), nullptr,

@@ -14,124 +14,87 @@
 */
 
 #include "../spirv.hpp"
+#include "temporary_path.hpp"
 #include <testing/testing.hpp>
 #include <cstdint>
-#include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <string>
 #include <vector>
 
-/*
-    Every test here exercises a failure. That is deliberate and it is the reason the file exists.
-
-    The audit that produced these found several defects in this repository, and every one of them was
-    in code that only runs after something has already gone wrong: an abort where a refusal belonged,
-    a destructor that could terminate the process, a thread whose entry point had no catch. None was
-    reachable by any check the repository owned, because the reference render walks the success path
-    and nothing else does anything at all. An error path that has never run is indistinguishable from
-    one that works.
-
-    These need no GPU and no Vulkan SDK, which is why `spirv.hpp` mentions neither. They run under
-    ctest on every push, including on a machine that has never seen a graphics driver.
-
-    **Five of the six guards were confirmed by mutation**: deleting the open check, the size check,
-    either half of the size check, or the magic-number check turns this file red. The sixth — the
-    short-read check — is not covered, and saying so is more useful than implying it is. Reaching it
-    means making a file shrink between `tellg` reporting its size and `read` consuming it, which is a
-    filesystem race rather than something a test can arrange portably. Its reasoning is written where
-    it lives: a short read leaves a zero-filled tail that the driver's SPIR-V parser consumes as
-    instructions.
-*/
+// The reader needs no Vulkan SDK. Check the precise refusal as well as the absence of partial words.
 
 namespace
 {
 
-    //! A file that deletes itself, so a failing assertion cannot leave litter behind.
+    //! Writes the small byte and word sequences used by the reader tests.
     class TemporaryFile {
     public:
         explicit TemporaryFile(const std::string& name) :
-            m_path(std::filesystem::temp_directory_path() / ("tgl_spirv_test_" + name))
+            m_file(name)
         {
-            std::filesystem::remove(m_path);
         }
-
-        ~TemporaryFile()
-        {
-            std::error_code ignored;
-            std::filesystem::remove(m_path, ignored);
-        }
-
-        TemporaryFile(const TemporaryFile&) = delete;
-        TemporaryFile& operator=(const TemporaryFile&) = delete;
-        TemporaryFile(TemporaryFile&&) = delete;
-        TemporaryFile& operator=(TemporaryFile&&) = delete;
 
         //! Writes raw bytes, which is how a file of a deliberately wrong size gets made.
         void writeBytes(const std::vector<unsigned char>& bytes) const
         {
-            std::ofstream out{m_path, std::ios::binary};
+            std::ofstream out{m_file.path(), std::ios::binary};
             out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
         }
 
-        //! Writes whole words, which is how a valid module gets made.
+        //! Writes whole words without attempting to assemble shader instructions.
         void writeWords(const std::vector<uint32_t>& words) const
         {
-            std::ofstream out{m_path, std::ios::binary};
+            std::ofstream out{m_file.path(), std::ios::binary};
             out.write(reinterpret_cast<const char*>(words.data()), static_cast<std::streamsize>(words.size() * sizeof(uint32_t)));
         }
 
         [[nodiscard]] std::string path() const
         {
-            return m_path.string();
+            return m_file.path().string();
         }
 
     private:
-        std::filesystem::path m_path;
+        TestingLib::TemporaryPath m_file;
     };
 
-    /*!
-        Returns the refusal message, or an empty string when the read succeeded.
-
-        The message rather than a bare true, because "it threw" is too weak an assertion to pin
-        anything. Mutation testing proved it: deleting the `is_open` check entirely left every test
-        in this file green, because a file that does not exist makes `tellg` return −1 and the *size*
-        check fires instead. The test claimed to cover the open guard and covered its neighbour.
-    */
-    [[nodiscard]] std::string refusalFor(const std::string& path)
-    {
-        try {
-            const std::vector<uint32_t> words{SpirvLib::read(path)};
-            static_cast<void>(words);
-            return {};
-        } catch (const std::runtime_error& error) {
-            return error.what();
-        }
-    }
-
-    //! Returns true when the refusal message names the expected guard.
+    //! Pin the guard as well as the refusal. A failed open would also fail the size check.
     [[nodiscard]] bool refusedBecause(const std::string& path, const std::string& expected)
     {
-        const std::string message{refusalFor(path)};
-        return (!message.empty()) && (message.find(expected) != std::string::npos);
+        const SpirvLib::ReadResult result{SpirvLib::read(path)};
+        return result.m_words.empty() && (result.m_error.find(expected) != std::string::npos) && result.m_error.ends_with(path);
     }
 
 } // namespace
 
-TEST_CASE(a_valid_module_reads_back_word_for_word)
+TEST_CASE(a_sequence_beginning_with_the_magic_word_reads_back_word_for_word)
 {
     // The success case first, because a set of tests in which everything fails proves only that the
     // function is capable of failing.
-    const TemporaryFile file{"valid.spv"};
+    const TemporaryFile file{"words.spv"};
     const std::vector<uint32_t> written{SpirvLib::SPIRV_MAGIC, 0x00010600u, 0u, 42u};
     file.writeWords(written);
 
-    const std::vector<uint32_t> read{SpirvLib::read(file.path())};
+    const auto [read, error]{SpirvLib::read(file.path())};
+    TEST_CHECK(error.empty());
 
     TEST_CHECK_EQUAL(read.size(), written.size());
     for (size_t index{0u}; index < written.size(); ++index) {
         TEST_CHECK_EQUAL(read[index], written[index]);
     }
+}
+
+TEST_CASE(two_fixtures_with_the_same_name_have_independent_lifetimes)
+{
+    const TemporaryFile first{"shared.spv"};
+    first.writeWords({SpirvLib::SPIRV_MAGIC});
+    {
+        const TemporaryFile second{"shared.spv"};
+        TEST_CHECK(first.path() != second.path());
+        TEST_CHECK(refusedBecause(second.path(), "Failed to open"));
+    }
+    TEST_CHECK(SpirvLib::read(first.path()).m_error.empty());
 }
 
 TEST_CASE(a_missing_file_is_refused)
@@ -159,6 +122,16 @@ TEST_CASE(a_file_that_is_not_a_whole_number_of_words_is_refused)
     TEST_CHECK(refusedBecause(file.path(), "invalid size"));
 }
 
+TEST_CASE(a_module_that_shrinks_after_measurement_returns_no_partial_words)
+{
+    // The stream has a valid first word but only half the measured bytes. No file race needed.
+    const std::string bytes{reinterpret_cast<const char*>(&SpirvLib::SPIRV_MAGIC), sizeof(uint32_t)};
+    std::istringstream input{bytes};
+    const SpirvLib::ReadResult result{SpirvLib::readWords(input, 8, "short.spv")};
+    TEST_CHECK(result.m_words.empty());
+    TEST_CHECK_EQUAL(result.m_error, std::string{"Truncated SPIR-V module: short.spv"});
+}
+
 TEST_CASE(a_file_that_is_not_spirv_is_refused)
 {
     /*
@@ -180,20 +153,19 @@ TEST_CASE(a_directory_is_refused_rather_than_read)
     // the reason.
     const std::string directory{std::filesystem::temp_directory_path().string()};
 
-    TEST_CHECK(!refusalFor(directory).empty());
+    const SpirvLib::ReadResult result{SpirvLib::read(directory)};
+    TEST_CHECK(result.m_words.empty());
+    TEST_CHECK(result.m_error.ends_with(directory));
 }
 
-TEST_CASE(the_smallest_legal_module_is_one_word)
+TEST_CASE(the_reader_accepts_a_single_magic_word_as_its_minimum)
 {
-    /*
-        A single word is a whole number of words, is non-empty, and carries the magic — so it must be
-        accepted. This is the boundary the size check sits on, and a `< 4` written where `<= 0`
-        belongs would still pass every other test in this file.
-    */
+    // The reader accepts one whole word with the right magic. A complete module needs more.
     const TemporaryFile file{"one_word.spv"};
     file.writeWords({SpirvLib::SPIRV_MAGIC});
 
-    const std::vector<uint32_t> read{SpirvLib::read(file.path())};
+    const auto [read, error]{SpirvLib::read(file.path())};
+    TEST_CHECK(error.empty());
     TEST_CHECK_EQUAL(read.size(), static_cast<size_t>(1));
     TEST_CHECK_EQUAL(read.front(), SpirvLib::SPIRV_MAGIC);
 }
