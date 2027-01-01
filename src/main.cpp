@@ -39,6 +39,7 @@
 #include "geometry.hpp"
 #include "instance.hpp"
 #include "postprocess.hpp"
+#include "ppm.hpp"
 #include "profiler.hpp"
 #include "roster.hpp"
 #include "senses.hpp"
@@ -74,12 +75,12 @@
 #include <cstring>
 #include <exception>
 #include <filesystem>
-#include <fstream>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <queue>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -343,45 +344,6 @@ namespace
 #endif
     }
 
-    /*!
-        Writes one frame to a binary PPM file.
-
-        PPM because it needs no library at all: a nine-byte header and then the pixels. This
-        project writes its own subsystems rather than taking dependencies, and an image format the
-        encoder in tools/ can read is not worth making an exception for. The alpha channel is
-        dropped on the way out.
-    */
-    void writePpm(const std::filesystem::path& path, const uint8_t* rgba, uint32_t width, uint32_t height)
-    {
-        std::ofstream file{path, std::ios::binary};
-        if (!file.is_open()) {
-            throw std::runtime_error{"Cannot open frame file for writing: " + path.string()};
-        }
-
-        file << "P6\n" << width << " " << height << "\n255\n";
-
-        std::vector<uint8_t> row(static_cast<size_t>(width) * 3u);
-        for (uint32_t y{0u}; y < height; ++y) {
-            const uint8_t* source{rgba + (static_cast<size_t>(y) * width * 4u)};
-            for (uint32_t x{0u}; x < width; ++x) {
-                row[(static_cast<size_t>(x) * 3u) + 0u] = source[(static_cast<size_t>(x) * 4u) + 0u];
-                row[(static_cast<size_t>(x) * 3u) + 1u] = source[(static_cast<size_t>(x) * 4u) + 1u];
-                row[(static_cast<size_t>(x) * 3u) + 2u] = source[(static_cast<size_t>(x) * 4u) + 2u];
-            }
-            file.write(reinterpret_cast<const char*>(row.data()), static_cast<std::streamsize>(row.size()));
-        }
-
-        /*
-            Closed here rather than left to the destructor: the destructor flushes whatever is still
-            buffered and then has nowhere to report that the flush failed, so a disk filling on the
-            last few kilobytes would truncate the frame and still look like success.
-        */
-        file.close();
-        if (!file) {
-            throw std::runtime_error{"Failed while writing frame file: " + path.string()};
-        }
-    }
-
 } // namespace
 
 /*!
@@ -402,7 +364,12 @@ int recordCinematic(const Device& device, Tracer& tracer, PostProcess& post_proc
     tracer.resize(extent);
     post_process.resize(extent, tracer.outputViews());
 
-    std::filesystem::create_directories(output_directory);
+    std::error_code directory_error;
+    std::filesystem::create_directories(output_directory, directory_error);
+    if (directory_error) {
+        logger.logFatal("Cannot create frame directory " + output_directory.string() + " (" + directory_error.message() + ").");
+        return EXIT_FAILURE;
+    }
 
     const vk::DeviceSize frame_bytes{static_cast<vk::DeviceSize>(width) * height * 4u};
 
@@ -468,11 +435,15 @@ int recordCinematic(const Device& device, Tracer& tracer, PostProcess& post_proc
             // Retry — a timeout here is not an error.
         }
 
-        const void* mapped{readback_memory.mapMemory(0u, frame_bytes)};
         std::string name{std::to_string(frame)};
         name.insert(0u, 5u - std::min<size_t>(name.size(), 5u), '0');
-        writePpm(output_directory / ("frame_" + name + ".ppm"), static_cast<const uint8_t*>(mapped), width, height);
-        readback_memory.unmapMemory();
+        const std::filesystem::path frame_path{output_directory / ("frame_" + name + ".ppm")};
+        const PpmLib::WriteResult result{PpmLib::writeMapped(frame_path, readback_memory, frame_bytes, width, height)};
+        if (result != PpmLib::WriteResult::Written) {
+            const char* const reason{result == PpmLib::WriteResult::OpenFailed ? "Cannot open frame file for writing: " : "Failed while writing frame file: "};
+            logger.logFatal(reason + frame_path.string());
+            return EXIT_FAILURE;
+        }
 
         if (((frame + 1u) % 25u) == 0u) {
             logger.logInfo("Recorded " + std::to_string(frame + 1u) + " of " + std::to_string(frame_count) + " frames.");

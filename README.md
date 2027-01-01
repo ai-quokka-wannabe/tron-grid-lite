@@ -250,6 +250,10 @@ For `--record` and `--benchmark`, use positive whole numbers for `--width`, `--h
 and `--frames`. Each dimension must fit the device's maximum image size. Leave room for
 ten warm-up frames in a benchmark (at most 4,294,967,285 measured frames).
 
+`--record` writes binary PPM frames to the directory named by `--output`. If it cannot
+create the directory, open a frame or finish writing one, it reports the path and stops
+with a failure exit code. The last file may be incomplete.
+
 `--benchmark` reports the device's own timestamps after discarding ten warm-up frames, and walks the
 same fixed camera path `--record` does so that two runs compare. It writes nothing.
 

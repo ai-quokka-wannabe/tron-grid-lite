@@ -33,6 +33,11 @@ add_executable(spirv_tests spirv_tests.cpp)
 target_link_libraries(spirv_tests PRIVATE testing)
 add_test(NAME spirv_tests COMMAND spirv_tests)
 
+# The file writer works on the readback bytes alone and can be tested without a device.
+add_executable(ppm_tests ppm_tests.cpp)
+target_link_libraries(ppm_tests PRIVATE testing)
+add_test(NAME ppm_tests COMMAND ppm_tests)
+
 # The Program loader's refusals are all reachable here, on a machine with no device at all.
 #
 # It needs the fixtures to exist before it runs, and it needs to be told where they are. The
