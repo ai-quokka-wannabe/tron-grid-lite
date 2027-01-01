@@ -96,6 +96,30 @@ namespace
     //! Number of frames the host may record ahead of the GPU.
     constexpr uint32_t MAX_FRAMES_IN_FLIGHT{2u};
 
+    //! Discard the first few frames while the shaders compile and the device reaches speed.
+    constexpr uint32_t WARM_UP_FRAMES{10u};
+
+    //! Stop just short of the opening pose even when the last two frame numbers round to the same float.
+    [[nodiscard]] constexpr float framePhase(uint32_t frame, uint32_t total)
+    {
+        constexpr float LAST_PHASE{0x1.fffffep-1f}; // Largest binary32 value below one.
+        return std::min(static_cast<float>(frame) / static_cast<float>(total), LAST_PHASE);
+    }
+
+    static_assert(framePhase(0u, 1u) == 0.0f);
+    static_assert(framePhase(1u, 2u) == 0.5f);
+    static_assert(framePhase(UINT32_MAX - 1u, UINT32_MAX) < 1.0f);
+
+    //! A device sets the same upper limit on both dimensions of an image.
+    [[nodiscard]] constexpr bool fitsDevice(uint32_t width, uint32_t height, uint32_t limit)
+    {
+        return (width <= limit) && (height <= limit);
+    }
+
+    static_assert(fitsDevice(4096u, 4096u, 4096u));
+    static_assert(!fitsDevice(4097u, 1u, 4096u));
+    static_assert(!fitsDevice(1u, 4097u, 4096u));
+
     /*!
         What the event thread sends the render thread.
 
@@ -374,14 +398,6 @@ namespace
 int recordCinematic(const Device& device, Tracer& tracer, PostProcess& post_process, LoggingLib::Logger& logger, uint32_t width, uint32_t height, uint32_t frame_count,
     const std::filesystem::path& output_directory)
 {
-    // An extent of zero, or one past what the device can make, is a valid-usage violation the driver
-    // may do anything with — and a release build has no validation layers to say so. Same guard as
-    // the swapchain already applies for a minimised window.
-    const uint32_t max_extent{device.physicalDevice().getProperties().limits.maxImageDimension2D};
-    if ((width == 0u) || (height == 0u) || (width > max_extent) || (height > max_extent)) {
-        throw std::runtime_error{"Recording size must be between 1x1 and " + std::to_string(max_extent) + "x" + std::to_string(max_extent) + "."};
-    }
-
     const vk::Extent2D extent{width, height};
     tracer.resize(extent);
     post_process.resize(extent, tracer.outputViews());
@@ -416,7 +432,7 @@ int recordCinematic(const Device& device, Tracer& tracer, PostProcess& post_proc
     for (uint32_t frame{0u}; frame < frame_count; ++frame) {
         // The loop closes on itself, so the last frame must stop just short of the first rather
         // than repeating it — dividing by the count, not by the count less one, does that.
-        path.apply(camera, static_cast<float>(frame) / static_cast<float>(frame_count));
+        path.apply(camera, framePhase(frame, frame_count));
 
         command_buffer.reset();
         command_buffer.begin(vk::CommandBufferBeginInfo{.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
@@ -498,11 +514,6 @@ int recordCinematic(const Device& device, Tracer& tracer, PostProcess& post_proc
 */
 int benchmark(const Device& device, Tracer& tracer, PostProcess& post_process, LoggingLib::Logger& logger, uint32_t width, uint32_t height, uint32_t frame_count)
 {
-    const uint32_t max_extent{device.physicalDevice().getProperties().limits.maxImageDimension2D};
-    if ((width == 0u) || (height == 0u) || (width > max_extent) || (height > max_extent)) {
-        throw std::runtime_error{"Benchmark size must be between 1x1 and " + std::to_string(max_extent) + "x" + std::to_string(max_extent) + "."};
-    }
-
     const vk::Extent2D extent{width, height};
     tracer.resize(extent);
     post_process.resize(extent, tracer.outputViews());
@@ -522,15 +533,13 @@ int benchmark(const Device& device, Tracer& tracer, PostProcess& post_process, L
     const CinematicPath path;
     Camera camera{};
 
-    // Enough to get past compilation and the clock ramp, and few enough not to dominate a short run.
-    constexpr uint32_t WARM_UP_FRAMES{10u};
     const uint32_t total_frames{frame_count + WARM_UP_FRAMES};
 
     logger.logInfo("Benchmarking " + std::to_string(frame_count) + " frames at " + std::to_string(width) + "x" + std::to_string(height) + ", after "
         + std::to_string(WARM_UP_FRAMES) + " warm-up frames.");
 
     for (uint32_t frame{0u}; frame < total_frames; ++frame) {
-        path.apply(camera, static_cast<float>(frame) / static_cast<float>(total_frames));
+        path.apply(camera, framePhase(frame, total_frames));
 
         command_buffer.reset();
         command_buffer.begin(vk::CommandBufferBeginInfo{.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
@@ -1624,6 +1633,16 @@ int main(int argc, char** argv)
             }
         }
 
+        if ((recording || benchmarking) && ((record_width == 0u) || (record_height == 0u) || (record_frames == 0u))) {
+            const std::string option{(record_width == 0u) ? "--width" : ((record_height == 0u) ? "--height" : "--frames")};
+            throw std::runtime_error{option + " must be positive."};
+        }
+
+        // The benchmark counts the warm-up and the measured frames in one loop.
+        if (benchmarking && (record_frames > (UINT32_MAX - WARM_UP_FRAMES))) {
+            throw std::runtime_error{"--frames exceeds the benchmark limit of " + std::to_string(UINT32_MAX - WARM_UP_FRAMES) + "."};
+        }
+
         // Grid and wire versions side by side, because the pair is what compatibility means here.
         if (wants_version) {
             logger.logInfo(std::string{"TronGrid Lite "} + TGL_VERSION + " | Link protocol " + std::to_string(LNK_PROTOCOL_VERSION));
@@ -1744,6 +1763,14 @@ int main(int argc, char** argv)
         }
 
         const Device device{instance, surface_handle, logger, preferred_gpu};
+
+        // Only the selected device can tell us the upper bound. Check before building the scene.
+        if (recording || benchmarking) {
+            const uint32_t max_extent{device.physicalDevice().getProperties().limits.maxImageDimension2D};
+            if (!fitsDevice(record_width, record_height, max_extent)) {
+                throw std::runtime_error{"--width and --height must each be at most " + std::to_string(max_extent) + " on this device."};
+            }
+        }
 
         std::unique_ptr<Swapchain> swapchain;
         if (any_window) {

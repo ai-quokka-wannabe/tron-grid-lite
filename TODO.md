@@ -384,8 +384,7 @@ other channel, and never let either reach `std::abort` or the Program ABI.**
 so exceptions exist in this program regardless. What is in our gift is how many of them are ours, and
 the answer should be as few as a constructor genuinely needs.
 
-Three of our throw sites are in constructors and stay. Fifteen are not, and fall into three groups
-that want three different answers rather than one rule:
+Constructor failures can keep their exceptions. The other cases need different answers:
 
 - **Programmer errors, 5** — `AcousticTracer::setEars`, `::record` twice, `::read`, and
   `PostProcess::resize`. Every caller is our own code passing a count it already knows. These are not
@@ -393,10 +392,11 @@ that want three different answers rather than one rule:
 - **Environment failures, 7** — `readSpirv` four times, `findMemoryType`, and `writePpm` twice. A
   missing or truncated file is something a user can cause, and a free function can return a
   `std::optional` or a `bool` without any of the machinery a constructor would need.
-- **Argument validation, 2** — the recording and benchmark extent checks, which belong in the parser
-  beside the other argument handling rather than in the function that consumes the value.
 
-- [ ] Convert the fifteen non-constructor throws, by group
+- [x] **Argument validation.** The parser checks positive dimensions and frame counts and leaves room
+      for the ten warm-up frames in a benchmark. The upper bound on image dimensions comes from the
+      selected device, so it is checked as soon as the device is known, before building the scene.
+- [ ] Convert the remaining programmer and environment errors by group.
 - [x] Convert the fifteen `std::abort` sites in `device.cpp`, `instance.cpp`, `swapchain.cpp` and the
       three window backends — done 2026-08-04: each is a `std::runtime_error` now
 

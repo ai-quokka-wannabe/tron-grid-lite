@@ -120,3 +120,6 @@ add_test(NAME world_stage_tests COMMAND world_stage_tests)
 add_executable(audio_tests audio_tests.cpp)
 target_link_libraries(audio_tests PRIVATE grid testing)
 add_test(NAME audio_tests COMMAND audio_tests)
+
+# Only the argument parser runs. No Vulkan instance or display is needed.
+add_test(NAME render_arguments COMMAND ${CMAKE_COMMAND} "-DGRID=$<TARGET_FILE:${PROJECT_NAME}>" -P "${CMAKE_CURRENT_SOURCE_DIR}/render_arguments.cmake")
