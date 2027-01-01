@@ -92,9 +92,7 @@ namespace WorldHostLib
         //! the client id Master Control hands out is.
         [[nodiscard]] uint32_t wireIdentity(uint32_t index) const noexcept;
 
-        //! Every other creature's body REZ has told, DEREZ has not taken, and the world has placed
-        //! at least once - never this host's own. A body still awaiting its first row is not yet
-        //! on the stage, because nobody knows where it stands.
+        //! Guest shapes placed in the last whole telling, kept with their poses and sounds.
         [[nodiscard]] std::unordered_map<std::uint32_t, WorldClientLib::Body> guestBodies() const;
 
         //! Bumped when the set of guest shapes changes, so the stage and the tracers know to rebuild.
@@ -148,18 +146,27 @@ namespace WorldHostLib
         LnkClient* m_connection{nullptr};
         LnkWelcome m_welcome{};
         RosterLib::Roster& m_roster;
-        //! The intent each creature was last sent, for the piggyback.
+        //! Keep tick N and N-1 separate, even when the host sends for N more than once.
+        uint64_t m_sent_tick{0u};
+        std::vector<TglActions> m_sent;
         std::vector<TglActions> m_previous;
-        //! Per creature: whether its letter for m_telling_tick has arrived.
-        std::vector<bool> m_felt;
+        enum class Progress {
+            Missing,
+            Placed,
+            Felt
+        };
+        std::vector<Progress> m_progress; //!< Each own body needs a row, then its letter, once.
         uint64_t m_telling_tick{0u};
         uint64_t m_told_tick{0u};
+        bool m_received_rows{false};
         bool m_ready{false};
         //! Whether a wire identity is one of this host's own creatures.
         [[nodiscard]] bool isOwn(std::uint32_t creature_id) const noexcept;
         std::unordered_map<std::uint32_t, WorldClientLib::Body> m_guest_bodies;
         std::uint64_t m_guest_shapes_generation{0u};
-        //! The guests a whole telling has placed at least once: the ones whose shapes may stand.
+        //! Keep later changes separate until the snapshot and every matching letter arrive.
+        std::unordered_map<std::uint32_t, WorldClientLib::Body> m_pending_bodies;
+        std::unordered_map<std::uint32_t, std::uint64_t> m_departures;
         std::unordered_set<std::uint32_t> m_placed_guests;
         std::vector<Stage::GuestTelling> m_guests;
         //! The scratch EVENTs of the tick being told, and of the last whole one.

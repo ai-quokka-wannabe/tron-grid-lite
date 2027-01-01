@@ -29,6 +29,7 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <future>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -118,6 +119,14 @@ namespace
             flush();
         }
 
+        //! get() joins and reports an accept failure on the test thread. Unwinding joins too.
+        [[nodiscard]] std::future<void> welcome(const std::uint64_t tick)
+        {
+            return std::async(std::launch::async, [this, tick]() {
+                acceptAndWelcome(tick, 9u);
+            });
+        }
+
         //! Poll until a message of `type` arrives, answering PINGs, keeping what it says.
         LnkMessageView awaitMessage(const std::uint8_t type)
         {
@@ -173,6 +182,86 @@ namespace
                     .odour = {}};
                 check(m_library.vtable().send_proprioception(m_connection, &letter, grounded ? contacts.data() : nullptr), "send_proprioception");
             }
+            flush();
+        }
+
+        void repeatOwnRow(const std::uint32_t own, const float first, const float second)
+        {
+            constexpr LnkTickStateHeader HEADER{.tick = 101u, .creature_count = 2u, .food_count = 0u};
+            std::array<LnkCreatureState, 2> rows{};
+            rows[0].creature_id = own;
+            rows[0].segment_count = 1u;
+            rows[0].position[2] = first;
+            rows[1] = rows[0];
+            rows[1].position[2] = second;
+            check(m_library.vtable().send_tick_state(m_connection, &HEADER, rows.data(), nullptr), "send_tick_state");
+            tellLetter(HEADER.tick, own, true);
+        }
+
+        //! Check the reply without blocking the host while the last part of the batch arrives.
+        [[nodiscard]] bool sawPong(const std::uint64_t nonce)
+        {
+            LnkMessageView view{};
+            const LnkStatus status{m_library.vtable().poll(m_connection, &view)};
+            if (status == LNK_NOTHING_YET) {
+                return false;
+            }
+            check(status, "poll");
+            TEST_CHECK_EQUAL(view.type, LNK_MSG_PONG);
+            TEST_CHECK_EQUAL(view.as.pong.nonce, nonce);
+            return true;
+        }
+
+        //! A new row before any replacement mesh has been offered for the old identity.
+        void guestReturns(const std::uint32_t own)
+        {
+            constexpr LnkTickStateHeader HEADER{.tick = 103u, .creature_count = 2u, .food_count = 0u};
+            std::array<LnkCreatureState, 2> rows{};
+            rows[0].creature_id = own;
+            rows[0].segment_count = 1u;
+            rows[1].creature_id = 777u;
+            rows[1].segment_count = 1u;
+            check(m_library.vtable().send_tick_state(m_connection, &HEADER, rows.data(), nullptr), "send_tick_state");
+            tellLetter(HEADER.tick, own, true);
+        }
+
+        //! A guest calls, then leaves. Its departure may precede the letter for the call.
+        void guestCallsAndLeaves(const std::uint32_t own, const bool early_notice, const std::uint64_t departure_tick)
+        {
+            LnkRez rez{};
+            rez.creature_id = 777u;
+            rez.vertex_count = 3u;
+            rez.triangle_count = 1u;
+            rez.material_count = 1u;
+            rez.segment_count = 1u;
+            rez.max_vocalisation_strength = 1.0f;
+            rez.max_contact_count = 1u;
+            constexpr std::array<LnkRezVertex, 3> VERTICES{LnkRezVertex{{0.0f, 0.0f, 0.0f}}, LnkRezVertex{{1.0f, 0.0f, 0.0f}}, LnkRezVertex{{0.0f, 1.0f, 0.0f}}};
+            constexpr LnkRezTriangle TRIANGLE{{0u, 1u, 2u}, 0u};
+            constexpr LnkRezMaterial MATERIAL{{0.0f, 0.0f, 0.0f}, 1.5f, {1.0f, 0.0f, 0.0f}, 0.0f};
+            check(m_library.vtable().send_rez(m_connection, &rez, VERTICES.data(), &TRIANGLE, &MATERIAL), "send_rez");
+            constexpr LnkTickStateHeader HEADER{.tick = 101u, .creature_count = 2u, .food_count = 0u};
+            std::array<LnkCreatureState, 2> rows{};
+            rows[0].creature_id = own;
+            rows[0].segment_count = 1u;
+            rows[1].creature_id = rez.creature_id;
+            rows[1].segment_count = 1u;
+            rows[1].vocalisation = 0.75f;
+            check(m_library.vtable().send_tick_state(m_connection, &HEADER, rows.data(), nullptr), "send_tick_state");
+            LnkProprioception letter{};
+            letter.tick = HEADER.tick;
+            letter.creature_id = own;
+            LnkDerez leave{};
+            leave.tick = departure_tick;
+            leave.creature_id = rez.creature_id;
+            if (early_notice) {
+                check(m_library.vtable().send_derez(m_connection, &leave), "send_derez");
+            }
+            check(m_library.vtable().send_proprioception(m_connection, &letter, nullptr), "send_proprioception");
+            if (!early_notice) {
+                check(m_library.vtable().send_derez(m_connection, &leave), "send_derez");
+            }
+            check(m_library.vtable().send_ping(m_connection, 11u), "send_ping");
             flush();
         }
 
@@ -309,7 +398,7 @@ namespace
         }
 
         //! A letter on its own, for whatever tick it claims - the stray a host must not obey.
-        void tellLetter(const std::uint64_t tick, const std::uint32_t creature_id, const bool grounded)
+        void tellLetter(const std::uint64_t tick, const std::uint32_t creature_id, const bool grounded, const std::uint32_t contacts = 0u)
         {
             const LnkProprioception letter{.tick = tick,
                 .creature_id = creature_id,
@@ -319,10 +408,11 @@ namespace
                 .angular_velocity = {},
                 .joint_angles = {},
                 .joint_torques = {},
-                .contact_count = 0u,
+                .contact_count = contacts,
                 .intake = 0.0f,
                 .odour = {}};
-            check(m_library.vtable().send_proprioception(m_connection, &letter, nullptr), "send_proprioception");
+            const std::array<LnkContact, LNK_CONTACTS_MAX> rows{};
+            check(m_library.vtable().send_proprioception(m_connection, &letter, rows.data()), "send_proprioception");
             flush();
         }
 
@@ -506,6 +596,196 @@ TEST_CASE(the_host_rezzes_its_bodies_reads_the_telling_and_sends_the_programs_in
     }
     TEST_CHECK(!roster.creatures().front().grounded);
     TEST_CHECK(roster.creatures().front().contacts.empty());
+}
+
+TEST_CASE(a_departure_after_a_call_preserves_the_shape_that_sounded_it)
+{
+    for (const bool early_notice : {true, false}) {
+        for (const std::uint64_t departure_tick : {101u, 102u}) {
+            RehearsalMasterControl rehearsal{};
+            RosterLib::Roster roster{fixtureDirectory(), "tgl_driver_steady", 1u, flatGround()};
+            std::future<void> server{rehearsal.welcome(100u)};
+            WorldHostLib::Host host{rehearsal.address(), PATIENCE, roster};
+            server.get();
+            (void)rehearsal.awaitMessage(LNK_MSG_REZ);
+
+            rehearsal.guestCallsAndLeaves(host.wireIdentity(0u), early_notice, departure_tick);
+            const std::chrono::steady_clock::time_point deadline{std::chrono::steady_clock::now() + PATIENCE};
+            bool whole{false};
+            bool answered{false};
+            while ((!whole) || (!answered)) {
+                whole = host.poll() || whole;
+                answered = answered || rehearsal.sawPong(11u);
+                TEST_CHECK(std::chrono::steady_clock::now() < deadline);
+                std::this_thread::sleep_for(std::chrono::milliseconds{1});
+            }
+            TEST_CHECK_EQUAL(host.guests().size(), 1u);
+            TEST_CHECK_EQUAL(host.guests().front().vocalisation, 0.75f);
+            TEST_CHECK(host.guestBodies().contains(777u));
+            TEST_CHECK(!host.guestBodies().at(777u).empty());
+            const std::uint64_t generation{host.guestShapesGeneration()};
+            rehearsal.tellTick(102u, host.wireIdentity(0u), 5.0f, 0.0f, true);
+            while (!host.poll()) {
+                TEST_CHECK(std::chrono::steady_clock::now() < deadline);
+                std::this_thread::sleep_for(std::chrono::milliseconds{1});
+            }
+            TEST_CHECK(host.guests().empty());
+            TEST_CHECK(host.guestBodies().empty());
+            TEST_CHECK(host.guestShapesGeneration() > generation);
+
+            rehearsal.guestReturns(host.wireIdentity(0u));
+            while (!host.poll()) {
+                TEST_CHECK(std::chrono::steady_clock::now() < deadline);
+                std::this_thread::sleep_for(std::chrono::milliseconds{1});
+            }
+            TEST_CHECK_EQUAL(host.guests().size(), 1u);
+            TEST_CHECK_EQUAL(host.guests().front().creature_id, 777u);
+            TEST_CHECK(host.guestBodies().empty());
+        }
+    }
+}
+
+TEST_CASE(a_duplicate_own_row_is_refused_before_it_can_overwrite_the_pose)
+{
+    for (const float first : {4.0f, 9.0f}) {
+        RehearsalMasterControl rehearsal{};
+        RosterLib::Roster roster{fixtureDirectory(), "tgl_driver_steady", 1u, flatGround()};
+        std::future<void> server{rehearsal.welcome(100u)};
+        WorldHostLib::Host host{rehearsal.address(), PATIENCE, roster};
+        server.get();
+        (void)rehearsal.awaitMessage(LNK_MSG_REZ);
+        rehearsal.repeatOwnRow(host.wireIdentity(0u), first, 13.0f - first);
+        const std::chrono::steady_clock::time_point deadline{std::chrono::steady_clock::now() + PATIENCE};
+        std::string refusal;
+        try {
+            while ((!host.poll()) && (std::chrono::steady_clock::now() < deadline)) {
+                std::this_thread::sleep_for(std::chrono::milliseconds{1});
+            }
+        } catch (const std::runtime_error& error) {
+            refusal = error.what();
+        }
+        TEST_CHECK(refusal.find("two rows") != std::string::npos);
+        TEST_CHECK_EQUAL(roster.creatures().front().pose.position.z, first);
+        TEST_CHECK_EQUAL(host.toldTick(), 100u);
+    }
+}
+
+TEST_CASE(the_first_whole_snapshot_can_share_the_welcome_tick)
+{
+    RehearsalMasterControl rehearsal{};
+    RosterLib::Roster roster{fixtureDirectory(), "tgl_driver_steady", 1u, flatGround()};
+    std::future<void> server{rehearsal.welcome(100u)};
+    WorldHostLib::Host host{rehearsal.address(), PATIENCE, roster};
+    server.get();
+    (void)rehearsal.awaitMessage(LNK_MSG_REZ);
+    rehearsal.tellTick(100u, host.wireIdentity(0u), 5.0f, 0.0f, true);
+    const std::chrono::steady_clock::time_point deadline{std::chrono::steady_clock::now() + PATIENCE};
+    while (!host.poll()) {
+        TEST_CHECK(std::chrono::steady_clock::now() < deadline);
+        std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+    TEST_CHECK_EQUAL(roster.creatures().front().pose.position.z, 5.0f);
+    TEST_CHECK(!host.poll());
+}
+
+TEST_CASE(the_wire_limit_does_not_override_a_bodys_smaller_touch_limit)
+{
+    RehearsalMasterControl rehearsal{};
+    RosterLib::Roster roster{fixtureDirectory(), "tgl_driver_steady", 1u, flatGround()};
+    std::future<void> server{rehearsal.welcome(100u)};
+    WorldHostLib::Host host{rehearsal.address(), PATIENCE, roster};
+    server.get();
+    (void)rehearsal.awaitMessage(LNK_MSG_REZ);
+
+    const std::uint32_t count{roster.creatures().front().body.max_contact_count + 1u};
+    TEST_CHECK(count <= LNK_CONTACTS_MAX);
+    rehearsal.tellTick(101u, host.wireIdentity(0u), 5.0f, 0.0f, true, false);
+    rehearsal.tellLetter(101u, host.wireIdentity(0u), true, count);
+    const std::chrono::steady_clock::time_point deadline{std::chrono::steady_clock::now() + PATIENCE};
+    std::string refusal;
+    try {
+        while ((!host.poll()) && (std::chrono::steady_clock::now() < deadline)) {
+            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+        }
+    } catch (const std::runtime_error& error) {
+        refusal = error.what();
+    }
+    TEST_CHECK(refusal.find("contacts") != std::string::npos);
+    TEST_CHECK(roster.creatures().front().contacts.empty());
+}
+
+TEST_CASE(an_intent_resends_only_the_previous_world_ticks_request)
+{
+    RehearsalMasterControl rehearsal{};
+    RosterLib::Roster roster{fixtureDirectory(), "tgl_driver_tick_speed", 1u, flatGround()};
+    std::future<void> server{rehearsal.welcome(100u)};
+    WorldHostLib::Host host{rehearsal.address(), PATIENCE, roster};
+    server.get();
+    (void)rehearsal.awaitMessage(LNK_MSG_REZ);
+
+    RosterLib::NullSensesSource source;
+    const auto turn = [&](const std::uint64_t tick) {
+        rehearsal.tellTick(tick, host.wireIdentity(0u), 5.0f, 0.0f, true);
+        const std::chrono::steady_clock::time_point deadline{std::chrono::steady_clock::now() + PATIENCE};
+        while (!host.poll()) {
+            TEST_CHECK(std::chrono::steady_clock::now() < deadline);
+            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+        }
+        roster.tick(source);
+        host.act();
+        return rehearsal.awaitMessage(LNK_MSG_ACTIONS).as.actions;
+    };
+    TEST_CHECK_EQUAL(turn(101u).desired_forward_speed, 101.0f / 256.0f);
+    roster.tick(source); // A different request for the same tick.
+    host.act();
+    const LnkActions replacement{rehearsal.awaitMessage(LNK_MSG_ACTIONS).as.actions};
+    TEST_CHECK_EQUAL(replacement.tick, 102u);
+    TEST_CHECK_EQUAL(replacement.previous_forward_speed, 0.0f);
+    TEST_CHECK_EQUAL(replacement.desired_forward_speed, 102.0f / 256.0f);
+    TEST_CHECK_EQUAL(turn(102u).previous_forward_speed, replacement.desired_forward_speed);
+    const LnkActions after_gap{turn(104u)};
+    TEST_CHECK_EQUAL(after_gap.previous_forward_speed, 0.0f);
+    TEST_CHECK_EQUAL(after_gap.desired_forward_speed, 104.0f / 256.0f);
+}
+
+TEST_CASE(a_letter_needs_its_own_row_and_can_complete_a_tick_only_once)
+{
+    RehearsalMasterControl rehearsal{};
+    RosterLib::Roster roster{fixtureDirectory(), "tgl_driver_steady", 1u, flatGround()};
+    std::future<void> server{rehearsal.welcome(100u)};
+    WorldHostLib::Host host{rehearsal.address(), PATIENCE, roster};
+    server.get();
+    (void)rehearsal.awaitMessage(LNK_MSG_REZ);
+
+    // The following row proves every earlier letter has arrived, even on a slow machine.
+    const auto wait_for_row = [&](const float z) {
+        const std::chrono::steady_clock::time_point deadline{std::chrono::steady_clock::now() + PATIENCE};
+        do {
+            TEST_CHECK(!host.poll());
+            TEST_CHECK(std::chrono::steady_clock::now() < deadline);
+            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+        } while (roster.creatures().front().pose.position.z != z);
+    };
+    const std::uint32_t own{host.wireIdentity(0u)};
+    rehearsal.tellLetter(100u, own, false); // WELCOME is no row.
+    rehearsal.tellTick(101u, 777u, 5.0f, 0.0f, true, false);
+    rehearsal.tellLetter(101u, own, false); // Only a guest was placed.
+    rehearsal.tellTick(102u, own, 4.0f, 0.0f, true, false);
+    wait_for_row(4.0f);
+    TEST_CHECK_EQUAL(host.toldTick(), 100u);
+    TEST_CHECK(roster.creatures().front().grounded);
+
+    rehearsal.tellLetter(102u, own, true);
+    const std::chrono::steady_clock::time_point deadline{std::chrono::steady_clock::now() + PATIENCE};
+    while (!host.poll()) {
+        TEST_CHECK(std::chrono::steady_clock::now() < deadline);
+        std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+    TEST_CHECK_EQUAL(host.toldTick(), 102u);
+    rehearsal.tellLetter(102u, own, false);
+    rehearsal.tellTick(103u, own, 3.0f, 0.0f, true, false);
+    wait_for_row(3.0f);
+    TEST_CHECK(roster.creatures().front().grounded);
 }
 
 TEST_CASE(a_master_control_from_a_different_world_refuses_the_host)
@@ -766,6 +1046,7 @@ TEST_CASE(the_letters_intake_and_odour_reach_the_program_as_the_world_said_them)
     RecordingSource source;
     roster.tick(source);
     TEST_CHECK_EQUAL(source.calls, 1u);
+    TEST_CHECK_EQUAL(source.seen.tick, 101u);
     TEST_CHECK_EQUAL(source.seen.intake, 0.25f);
     for (std::uint32_t amphid{0u}; amphid < TGL_AMPHIDS; ++amphid) {
         for (std::uint32_t receptor{0u}; receptor < TGL_ODOUR_RECEPTORS; ++receptor) {

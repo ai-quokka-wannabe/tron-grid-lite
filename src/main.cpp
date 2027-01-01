@@ -971,7 +971,8 @@ int verifyAcoustics(const Device& device, const BvhLib::Bvh& bvh, const std::vec
         + std::to_string(host.welcome().client_id) + ", reflection attenuation " + std::to_string(host.welcome().reflection_attenuation) + "; creature "
         + std::to_string(host.wireIdentity(0u)) + " rezzed from Program \"" + program_identifier + "\".");
 
-    const uint64_t first_tick{host.toldTick()};
+    uint64_t first_tick{0u};
+    std::string report;
     uint64_t programs_ticked{0u};
     while ((ticks == 0u) || (programs_ticked < ticks)) {
         if (!host.poll()) {
@@ -999,16 +1000,24 @@ int verifyAcoustics(const Device& device, const BvhLib::Bvh& bvh, const std::vec
         senses_source->tellFood(host.foods());
         senses_source->tellPews(host.pews());
         stage.update(roster.creatures());
+        if (programs_ticked == 0u) {
+            first_tick = host.toldTick();
+        }
         roster.tick(*senses_source);
-        host.act();
         ++programs_ticked;
+        if (programs_ticked == ticks) {
+            // act() may read another pose before it sends. Report the body the Program actually sensed.
+            const RosterLib::Creature& creature{roster.creatures().front()};
+            report = "Hosted for " + std::to_string(programs_ticked) + ((programs_ticked == 1u) ? " Program call" : " Program calls") + ". First world tick "
+                + std::to_string(first_tick) + ", last world tick " + std::to_string(host.toldTick()) + ". Creature at (" + std::to_string(creature.pose.position.x)
+                + ", " + std::to_string(creature.pose.position.y) + ", " + std::to_string(creature.pose.position.z) + "), facing " + std::to_string(creature.pose.yaw)
+                + " rad, moving at " + std::to_string(creature.forward_speed) + " m/s, " + (creature.grounded ? "grounded" : "airborne") + ", "
+                + std::to_string(creature.contacts.size()) + " contact(s). Leaving.";
+        }
+        host.act();
     }
 
-    const RosterLib::Creature& creature{roster.creatures().front()};
-    logger.logInfo("Hosted for " + std::to_string(programs_ticked) + " world ticks (" + std::to_string(first_tick + 1u) + " to " + std::to_string(host.toldTick())
-        + "). Creature at (" + std::to_string(creature.pose.position.x) + ", " + std::to_string(creature.pose.position.y) + ", "
-        + std::to_string(creature.pose.position.z) + "), facing " + std::to_string(creature.pose.yaw) + " rad, moving at " + std::to_string(creature.forward_speed)
-        + " m/s, " + (creature.grounded ? "grounded" : "airborne") + ", " + std::to_string(creature.contacts.size()) + " contact(s). Leaving.");
+    logger.logInfo(report);
     return EXIT_SUCCESS;
 }
 

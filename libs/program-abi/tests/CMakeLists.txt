@@ -79,6 +79,7 @@ endforeach()
 set(TGL_DRIVER_PROGRAM_VARIANTS
     steady
     turning
+    tick_speed
     calling
     excessive
     silent

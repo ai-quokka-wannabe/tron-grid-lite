@@ -324,7 +324,13 @@ namespace RosterLib
 
         [[nodiscard]] const std::vector<Creature>& creatures() const noexcept;
 
-        //! Ticks elapsed since the run began. Shared by every creature.
+        //! The tick of the whole telling due to reach the next Program call.
+        void tellTick(uint64_t tick) noexcept
+        {
+            m_senses_tick = tick;
+        }
+
+        //! Number of Program ticks delivered by this roster, even if the world advanced faster.
         [[nodiscard]] uint64_t tickCount() const noexcept;
 
     private:
@@ -332,6 +338,7 @@ namespace RosterLib
         GroundFunction m_ground;
         std::vector<Creature> m_creatures;
         uint64_t m_tick{0u};
+        uint64_t m_senses_tick{0u};
     };
 
 } // namespace RosterLib

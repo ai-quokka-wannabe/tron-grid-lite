@@ -400,7 +400,7 @@ namespace RosterLib
 
         for (Creature& creature : m_creatures) {
             TglSenses senses{};
-            senses.tick = m_tick;
+            senses.tick = m_senses_tick;
             senses.dt_seconds = TICK_SECONDS;
 
             // The servos' own readings, as the world's letter said them.
@@ -454,6 +454,7 @@ namespace RosterLib
         }
 
         ++m_tick;
+        ++m_senses_tick; // A standalone roster advances locally until the host supplies a tick.
     }
 
     void Roster::tellPose(const uint32_t index, const Pose& pose, const MathLib::Vec3& velocity, const float vocalisation)
