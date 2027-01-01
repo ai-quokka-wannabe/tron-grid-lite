@@ -241,9 +241,8 @@ namespace RosterLib
         float vocalisation{0.0f};
 
         /*!
-            The intent the world acts on next tick, staged raw: the host's clamp was convenience
-            and Master Control's is the law — the server sanitises every intent before its
-            physics sees it.
+            The Program's intent, finite and within the body's limits so Link can carry it.
+            Master Control still checks every intent before its physics sees it.
 
             Staged rather than applied, because the lifecycle promises that an action takes effect
             on the next tick for every creature alike — applying inside the Program loop would let
@@ -292,14 +291,10 @@ namespace RosterLib
             One tick of the Program's half of the lifecycle — all that lives here, the physics being
             Master Control's.
 
-            The voice actuator is applied from last tick's staged intent first, so the calls
-            sounding this tick are a fact about everyone before anyone listens; the senses source
-            is told the settled roster through `beginTick`; then each creature in roster order
-            receives its senses — the bodily ones here, the traced ones from `senses_source` —
-            its Program is called, and its actions are staged raw for the world to validate and
-            act on. An action therefore takes effect on the next tick for every creature alike,
-            which is the promise `docs/PROGRAM_INTERFACE.md` § Lifecycle makes. Poses advance
-            only by the world's telling: the wire host that carries it arrives as its own etape.
+            The world has told every pose and voice before anyone listens. The senses source
+            receives that settled roster through `beginTick`. Each creature in roster order
+            receives its bodily and traced senses, its Program is called and the intent is
+            staged within the body's bounds. Only Master Control acts on it, on the next tick.
 
             \param senses_source Fills eyes, ears and irradiance per creature. Storage it wires in
                    is valid for that creature's `program_tick` call only.

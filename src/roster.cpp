@@ -15,6 +15,7 @@
 
 #include "roster.hpp"
 #include "acoustics.hpp"
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <numbers>
@@ -389,9 +390,8 @@ namespace RosterLib
         /*
             The Program's half of the lifecycle, which is all that lives here, the physics being
             Master Control's: the world's telling advances the bodies, and this loop advances
-            the Programs - senses in, Program called, intent staged. The voice actuator is applied from the staged intent so every ear still hears one consistent
-            tick; over the wire it is the server's physics that applies it, from the very same
-            staged value this host sends.
+            the Programs - senses in, Program called, intent staged. Every ear hears the calls
+            the world has already sounded this tick.
         */
 
         // Physics has settled, so the roster is now one consistent tick: whoever is calling is
@@ -437,8 +437,20 @@ namespace RosterLib
             TglActions actions{};
             m_library.vtable().program_tick(creature.program, &senses, &actions);
 
-            // Staged raw: the host's clamp was convenience and the server's is the law -
-            // Master Control sanitises every intent before its physics ever sees it.
+            // Link refuses a whole ACTIONS frame for one non-finite value, even in the resend.
+            // Keep each usable actuator and honour the ABI before the intent reaches the wire.
+            const auto bounded = [](const float value, const float minimum, const float maximum) {
+                return std::isfinite(value) ? std::clamp(value, minimum, maximum) : 0.0f;
+            };
+            const TglCreatureDesc& body{creature.body};
+            actions.desired_forward_speed = bounded(actions.desired_forward_speed, -body.max_forward_speed, body.max_forward_speed);
+            actions.desired_turn_rate = bounded(actions.desired_turn_rate, -body.max_turn_rate, body.max_turn_rate);
+            actions.vocalisation_strength = bounded(actions.vocalisation_strength, 0.0f, body.max_vocalisation_strength);
+            for (std::size_t joint{0u}; joint < (TGL_SEGMENTS_MAX - 1u); ++joint) {
+                actions.joint_targets[joint] = ((joint + 1u) < creature.model.segment_count)
+                    ? bounded(actions.joint_targets[joint], -body.max_joint_angle, body.max_joint_angle)
+                    : 0.0f;
+            }
             creature.staged = actions;
         }
 

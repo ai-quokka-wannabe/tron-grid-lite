@@ -180,14 +180,11 @@ drives. Steps 5 and 7 pair up strictly: every handle returned by `program_rez` r
 `program_derez`. A `program_rez` that returned `NULL` produced no handle and therefore never
 receives a `program_derez` — the Grid skips that body and there is nothing to release.
 
-**Only step 6e is inside the per-creature loop, and the two steps that sit outside it carry the
-whole of the ordering argument** - which is now Master Control's to keep. Physics advances once
-for every body, because advancing it per creature cannot express two creatures touching each
-other at all, and it makes roster iteration order physically observable in the world. Clamping
-and staging happen after every Program has been called, for the mirror reason: applying inside
-the loop would let the first creature's action move the world before the last creature's call,
-which makes "an action takes effect on the next tick" true for one creature and false for the
-rest.
+**The host bounds and stages each reply in step 6e**, as soon as the Program returns and
+before calling the next creature. No body moves as a result of staging. Only after every
+Program has been called can step 6f send the staged intents. Master Control checks them
+independently and applies accepted intents when it steps the world. It advances all the
+bodies together, so the first creature's reply cannot change what the last one senses.
 
 ---
 
@@ -602,10 +599,11 @@ behind the fields:
   `desired_forward_speed` and `desired_turn_rate` are read by nothing - while a body of one
   segment has the velocity actuators and no servos. The descriptor precedes the model, so it
   states the Grid's limit for each class; once the model is validated the Grid tells the
-  world which class this body has, with a bound of zero for the other. The gait - which joint
-  bends when - is the Program's own; the Grid carries it to the world as it is, the world
-  clamps each target to the swing and holds it with no more than the torque, and how far the
-  body gets is the floor's answer, reported by the senses. rc-worm's `Gait` is the first: a
+  world which class this body has, with a bound of zero for the other. The Program chooses
+  the gait. The host clamps each target to the joint's swing and clears the unused slots as
+  soon as the Program returns. Master Control checks the targets again and limits the torque
+  of each servo. How far the body gets is the floor's answer, reported by the senses.
+  The first example is rc-worm's `Gait`, a
   travelling wave of joint angles, the panel's forward and turn not a speed and a heading but
   how hard the wave runs and which way the body bends.
 

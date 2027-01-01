@@ -1340,6 +1340,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Keep the usable parts of a Program’s intent.** Link refuses a whole frame for a single
+  non-finite number. The host now replaces each such number with zero and applies the body's
+  bounds before staging the intent, including the copy that rides with the next tick.
+
 - **Check the Link beside the executable against the Grid that loads it.** A table of the right
   size could still belong to a different client ABI or wire layout. The loader now checks the
   reported ABI, protocol version and fingerprint before the first connection or replay.

@@ -180,7 +180,7 @@ TEST_CASE(every_creature_in_a_roster_gets_its_own_turn_and_its_own_seed)
 
     for (const RosterLib::Creature& creature : creatures) {
         // The Program's half is what lives here: each Program was called on its own body and
-        // its ask was staged raw - applying it is the world's physics, which is Master Control's.
+        // its ask was staged. Master Control applies it to the world.
         TEST_CHECK(near(creature.staged.desired_forward_speed, 0.5f));
     }
 
@@ -271,6 +271,32 @@ TEST_CASE(a_program_that_offers_no_model_stays_bodiless)
 {
     RosterLib::Roster roster{fixtureDirectory(), "tgl_driver_steady", 1u, flatGround()};
     TEST_CHECK(roster.creatures().front().model.empty());
+}
+
+TEST_CASE(a_bad_turn_and_joint_do_not_cost_a_program_the_whole_tick)
+{
+    RosterLib::Roster roster{fixtureDirectory(), "tgl_driver_excessive", 1u, flatGround()};
+    roster.tick(nullSenses());
+    const RosterLib::Creature& creature{roster.creatures().front()};
+    TEST_CHECK_EQUAL(creature.staged.desired_turn_rate, 0.0f);
+    TEST_CHECK_EQUAL(creature.staged.desired_forward_speed, creature.body.max_forward_speed);
+    TEST_CHECK_EQUAL(creature.staged.vocalisation_strength, 0.0f);
+    TEST_CHECK_EQUAL(creature.staged.joint_targets[0], 0.0f);
+    TEST_CHECK_EQUAL(creature.staged.joint_targets[TGL_SEGMENTS_MAX - 2u], 0.0f);
+}
+
+TEST_CASE(a_chain_keeps_valid_targets_and_bounds_only_the_joints_it_has)
+{
+    RosterLib::Roster roster{fixtureDirectory(), "tgl_driver_chained", 1u, flatGround()};
+    roster.tick(nullSenses());
+    const RosterLib::Creature& chain{roster.creatures().front()};
+    TEST_CHECK_EQUAL(chain.model.segment_count, 4u);
+    TEST_CHECK_EQUAL(chain.staged.desired_forward_speed, 0.0f);
+    TEST_CHECK_EQUAL(chain.staged.desired_turn_rate, 0.0f);
+    TEST_CHECK_EQUAL(chain.staged.joint_targets[0], 0.25f);
+    TEST_CHECK_EQUAL(chain.staged.joint_targets[1], -chain.body.max_joint_angle);
+    TEST_CHECK_EQUAL(chain.staged.joint_targets[2], 0.0f);
+    TEST_CHECK_EQUAL(chain.staged.joint_targets[3], 0.0f);
 }
 
 TEST_CASE(a_call_sounds_on_the_tick_after_it_is_staged)
