@@ -97,10 +97,10 @@ static const uint WORKGROUP_SIZE = 64;
     attenuation far lower trades resolution on its latest echoes, which are also its quietest.
 
     `2^18` puts a unit arrival at 262,144, which leaves roughly eight bits of resolution on the
-    quietest arrival the cap permits. Against a worst case of every ray depositing at full strength
-    into one bin, the product is what must not overflow: `2^18 x 2^13 = 2^31` allows 8,192
-    full-strength deposits with a bit to spare, and the host asserts the product at dispatch time
-    rather than leaving a wrap to be discovered in a histogram.
+    quietest arrival the cap permits. At construction the host rounds the loudest scaled deposit
+    as below, then multiplies by directions and segments per ray. Even if every deposit lands in
+    one bin, the sum must fit in a uint. The host also checks the last stride of WORKGROUP_SIZE
+    and the increment after the last reflection before it allocates the buffers.
 */
 static const float FIXED_POINT_SCALE = 262144.0;
 
@@ -266,8 +266,8 @@ void acousticMain(uint3 group_id: SV_GroupID, uint3 local_id: SV_GroupThreadID)
                             deposit, and a solve makes tens of thousands of them, so the loss is a
                             systematic deficit rather than noise — it showed up as the device
                             reading consistently below the host by a few thousandths of a per cent.
-                            Rounding is unbiased, and the half it adds is far below the overflow
-                            headroom the scale was chosen for.
+                            The host includes this half unit in each deposit before it bounds
+                            the sum for one bin.
                         */
                         InterlockedAdd(shared_histogram[(band * BIN_COUNT) + bin], uint((energy * FIXED_POINT_SCALE) + 0.5));
                     }

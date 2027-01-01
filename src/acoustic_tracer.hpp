@@ -56,10 +56,9 @@ class Device; // forward declaration
     agree bit for bit — but they are expected to agree to well within a bin, and a disagreement
     larger than that is a bug in one of them.
 
-    Both the ear positions and the histogram live in host-visible memory. That is the right choice
-    rather than a shortcut: they are a few kilobytes, they are written or read by the host on every
-    solve, and staging them would cost two copies and a fence to avoid a transfer that is smaller
-    than the command buffer describing it.
+    Both buffers live in host-visible memory. The constructor writes the ear positions once.
+    The host reads the histograms after each completed dispatch. With two ears the buffers
+    take just over two kilobytes together.
 */
 class AcousticTracer {
 public:
@@ -69,12 +68,13 @@ public:
         \param device Logical device.
         \param world The Grid's geometry. Must outlive this object; an empty one gathers silence.
         \param source_strengths How loudly each material sings, indexed by a triangle's material.
-        \param max_ears Ears this may ever be dispatched for. Sizes the ear and histogram buffers.
+        \param ears World-space positions in metres, one per workgroup and histogram.
+        \param config Spectrum, air absorption, ray budget and caps, checked before allocation.
         \param shader_path Path to the compiled `acoustics.spv`.
         \param logger Logger for the allocation summary.
     */
-    AcousticTracer(const Device& device, const World& world, const std::vector<float>& source_strengths, uint32_t max_ears, const std::string& shader_path,
-        LoggingLib::Logger& logger);
+    AcousticTracer(const Device& device, const World& world, const std::vector<float>& source_strengths, const std::vector<MathLib::Vec3>& ears,
+        const Acoustics::GatherConfig& config, const std::string& shader_path, LoggingLib::Logger& logger);
 
     // Non-copyable, non-movable: it owns Vulkan objects that recorded command buffers refer to.
     AcousticTracer(const AcousticTracer&) = delete;
@@ -82,54 +82,11 @@ public:
     AcousticTracer(AcousticTracer&&) = delete;
     AcousticTracer& operator=(AcousticTracer&&) = delete;
 
-    /*!
-        Writes the ear positions the next dispatch will gather at.
+    //! Records one workgroup per ear, with the budget checked at construction.
+    void record(const vk::raii::CommandBuffer& command_buffer) const;
 
-        Host-visible and coherent, so this is a memcpy with no flush and no barrier. It must not be
-        called while a dispatch reading the same buffer is still in flight — the caller owns that
-        ordering, as it owns the rest of the frame's timeline.
-
-        \param ears World-space ear positions, in metres. At most `maxEars()`.
-    */
-    void setEars(const std::vector<MathLib::Vec3>& ears);
-
-    /*!
-        Records one dispatch: one workgroup per ear placed by the last `setEars`.
-
-        **The ear count is not a parameter, and that is the point.** As one, every caller would pass
-        the number it had already given the constructor and then given `setEars` — the same fact in
-        three places, held together by runtime checks that would exist only because it could
-        disagree with itself. A dispatch gathers for the ears that are actually there.
-
-        \param command_buffer Command buffer to record into.
-        \param config Spectrum, air absorption, ray budget and caps.
-        \throws std::runtime_error if the fixed-point scale could overflow at this ray budget.
-    */
-    void record(const vk::raii::CommandBuffer& command_buffer, const Acoustics::GatherConfig& config) const;
-
-    /*!
-        Reads back one ear's impulse response, converting out of fixed point.
-
-        The caller must have waited for the dispatch to complete. Nothing here synchronises: the
-        memory is coherent, so what is missing is the GPU having finished writing it, and only the
-        caller knows that.
-
-        \param ear_index Which ear, below `earCount()`.
-        \return Energy per band per time bin.
-    */
-    [[nodiscard]] Acoustics::ImpulseResponse read(uint32_t ear_index) const;
-
-    //! Returns the number of ears this was built for. The most `setEars` will accept.
-    [[nodiscard]] uint32_t maxEars() const
-    {
-        return m_max_ears;
-    }
-
-    //! Returns the number of ears currently placed. Zero until `setEars`.
-    [[nodiscard]] uint32_t earCount() const
-    {
-        return m_ear_count;
-    }
+    //! Reads every ear in placement order. The caller must wait for the dispatch to complete.
+    [[nodiscard]] std::vector<Acoustics::ImpulseResponse> read() const;
 
 private:
     //! Entries in one ear's histogram.
@@ -139,18 +96,9 @@ private:
     const World* m_world{nullptr}; //!< The Grid's geometry (non-owning). Shared with the renderer.
     LoggingLib::Logger* m_logger{nullptr}; //!< Logger (non-owning).
 
-    uint32_t m_max_ears{0u}; //!< Ears the buffers were sized for.
-    uint32_t m_ear_count{0u}; //!< Ears actually placed by setEars. Never above m_max_ears.
+    Acoustics::GatherConfig m_config{}; //!< The settings validated for this dispatch.
+    uint32_t m_ear_count{0u}; //!< Number of positions and histograms.
     uint32_t m_material_count{0u}; //!< Length of the source-strength table, for the shader's bounds guard.
-
-    /*!
-        The loudest entry in the source table, for the fixed-point overflow check.
-
-        Kept because `record` cannot see the table — it lives on the device by then — and the check
-        is meaningless without it. A caller is free to author a strength above one, and the histogram
-        would wrap silently rather than complain.
-    */
-    float m_loudest_source{0.0f};
 
     //! Device-local block behind the source-strength table. Declared before it so it outlives it.
     MemoryArena m_device_arena;
@@ -158,15 +106,14 @@ private:
     /*!
         Host-visible block behind the ear and histogram buffers.
 
-        Both are tiny — thirty-two bytes and two kilobytes at two ears — and both are written or read
-        by the host on every solve, so one shared mapping serves them better than two allocations.
+        For two ears the fixed positions take 32 bytes and the histograms 2 KiB.
+        They share a mapping when they fit in the same block.
     */
     MemoryArena m_host_arena;
 
     VulkanHelpers::DeviceBuffer m_source_strengths; //!< One float per material slot. Device-local; never changes.
 
     vk::raii::Buffer m_ears{nullptr}; //!< Ear positions, host-visible.
-    void* m_ears_mapped{nullptr}; //!< Mapped ear buffer.
 
     vk::raii::Buffer m_histogram{nullptr}; //!< Fixed-point histograms, host-visible.
     void* m_histogram_mapped{nullptr}; //!< Mapped histogram buffer.

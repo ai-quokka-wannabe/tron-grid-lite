@@ -598,8 +598,7 @@ struct DeviceGather {
 [[nodiscard]] DeviceGather runDeviceGather(const Device& device, const World& world, const std::vector<float>& source_strengths, const std::vector<MathLib::Vec3>& ears,
     const Acoustics::GatherConfig& config, const std::filesystem::path& shader_directory, LoggingLib::Logger& logger)
 {
-    AcousticTracer acoustic_tracer{device, world, source_strengths, static_cast<uint32_t>(ears.size()), (shader_directory / "acoustics.spv").string(), logger};
-    acoustic_tracer.setEars(ears);
+    const AcousticTracer acoustic_tracer{device, world, source_strengths, ears, config, (shader_directory / "acoustics.spv").string(), logger};
 
     const vk::raii::CommandPool pool{
         device.get(), vk::CommandPoolCreateInfo{.flags = vk::CommandPoolCreateFlagBits::eTransient, .queueFamilyIndex = device.graphicsFamilyIndex()}};
@@ -608,7 +607,7 @@ struct DeviceGather {
     const vk::raii::CommandBuffer& command_buffer{command_buffers.front()};
 
     command_buffer.begin(vk::CommandBufferBeginInfo{.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
-    acoustic_tracer.record(command_buffer, config);
+    acoustic_tracer.record(command_buffer);
     command_buffer.end();
 
     const std::chrono::steady_clock::time_point start{std::chrono::steady_clock::now()};
@@ -622,10 +621,7 @@ struct DeviceGather {
     DeviceGather gather{};
     gather.milliseconds = std::chrono::duration<float, std::milli>{std::chrono::steady_clock::now() - start}.count();
 
-    gather.responses.reserve(ears.size());
-    for (uint32_t ear{0u}; ear < static_cast<uint32_t>(ears.size()); ++ear) {
-        gather.responses.push_back(acoustic_tracer.read(ear));
-    }
+    gather.responses = acoustic_tracer.read();
     return gather;
 }
 

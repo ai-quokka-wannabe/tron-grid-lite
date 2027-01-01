@@ -120,6 +120,12 @@ namespace Acoustics
     //! Reflections a ray may make before it is abandoned. Rays escape after one or two here; four is generous.
     inline constexpr uint32_t MAX_ORDER{4u};
 
+    //! Fixed-point steps per unit of energy, as in acoustics.slang.
+    inline constexpr float FIXED_POINT_SCALE{262144.0f};
+
+    //! Checks both shader counters and the histogram if every segment deposits in one bin.
+    [[nodiscard]] bool deviceBudgetFits(uint32_t direction_count, uint32_t max_order, float loudest_source, float loudest_band) noexcept;
+
     //! Distance to nudge a reflected ray off the surface it left, in metres. Matches grid_optics.slang and acoustics.slang.
     inline constexpr float SURFACE_EPSILON{1e-3f};
 
@@ -337,6 +343,9 @@ namespace Acoustics
         */
         BvhLib::InstanceRange skip_instance{};
     };
+
+    //! Checks the finite, non-negative inputs and passive path the device budget assumes.
+    [[nodiscard]] bool validDeviceLevels(const GatherConfig& config, const std::vector<float>& source_strengths) noexcept;
 
     /*!
         Returns direction `index` of a spherical Fibonacci set of `count` directions.

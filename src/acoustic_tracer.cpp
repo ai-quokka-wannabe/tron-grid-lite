@@ -26,9 +26,6 @@
 namespace
 {
 
-    //! Fixed-point scale. Must equal FIXED_POINT_SCALE in acoustics.slang.
-    constexpr float FIXED_POINT_SCALE{262144.0f};
-
     /*!
         Mirrors AcousticPushConstants in acoustics.slang exactly.
 
@@ -96,14 +93,13 @@ namespace
 
 } // namespace
 
-AcousticTracer::AcousticTracer(const Device& device, const World& world, const std::vector<float>& source_strengths, uint32_t max_ears, const std::string& shader_path,
-    LoggingLib::Logger& logger) :
+AcousticTracer::AcousticTracer(const Device& device, const World& world, const std::vector<float>& source_strengths, const std::vector<MathLib::Vec3>& ears,
+    const Acoustics::GatherConfig& config, const std::string& shader_path, LoggingLib::Logger& logger) :
     m_device(&device),
     m_world(&world),
     m_logger(&logger),
-    m_max_ears(max_ears),
+    m_config(config),
     m_material_count(static_cast<uint32_t>(source_strengths.size())),
-    m_loudest_source(source_strengths.empty() ? 0.0f : *std::ranges::max_element(source_strengths)),
     m_device_arena(device, vk::MemoryPropertyFlagBits::eDeviceLocal, DEVICE_BLOCK_BYTES),
     m_host_arena(device, vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent, HOST_BLOCK_BYTES)
 {
@@ -111,26 +107,46 @@ AcousticTracer::AcousticTracer(const Device& device, const World& world, const s
         throw std::runtime_error{"The acoustic pass needs at least one source strength."};
     }
 
-    if (max_ears == 0u) {
+    if (ears.empty()) {
         throw std::runtime_error{"The acoustic pass needs at least one ear."};
+    }
+    const vk::PhysicalDeviceLimits limits{device.physicalDevice().getProperties().limits};
+    if ((ears.size() > limits.maxComputeWorkGroupCount[0]) || (ears.size() > (limits.maxStorageBufferRange / (HISTOGRAM_ENTRIES * sizeof(uint32_t))))) {
+        throw std::runtime_error{"Too many ears for the device's acoustic dispatch or histogram."};
+    }
+    m_ear_count = static_cast<uint32_t>(ears.size());
+
+    if (!Acoustics::validDeviceLevels(config, source_strengths)) {
+        throw std::runtime_error{"Acoustic levels and air absorption must be finite and non-negative, and reflection must return at most one."};
+    }
+
+    // Each ray can deposit once on the direct segment and once more per reflection.
+    // Spreading and air only attenuate, so the loudest source and band bound every segment.
+    const float loudest_source{std::ranges::max(source_strengths)};
+    const float loudest_band{std::ranges::max(config.hum_spectrum)};
+    if (!Acoustics::deviceBudgetFits(config.direction_count, config.max_order, loudest_source, loudest_band)) {
+        throw std::runtime_error{"Acoustic ray budget can overflow a shader counter or the fixed-point histogram: " + std::to_string(config.direction_count)
+            + " directions, up to " + std::to_string(config.max_order) + " reflections and strength " + std::to_string(loudest_source * loudest_band) + "."};
     }
 
     m_source_strengths = VulkanHelpers::uploadStorageBuffer(device, m_device_arena, source_strengths.data(), source_strengths.size() * sizeof(float));
 
-    const vk::DeviceSize ear_bytes{static_cast<vk::DeviceSize>(max_ears) * sizeof(MathLib::Vec4)};
-    const vk::DeviceSize histogram_bytes{static_cast<vk::DeviceSize>(max_ears) * HISTOGRAM_ENTRIES * sizeof(uint32_t)};
+    const vk::DeviceSize ear_bytes{static_cast<vk::DeviceSize>(m_ear_count) * sizeof(MathLib::Vec4)};
+    const vk::DeviceSize histogram_bytes{static_cast<vk::DeviceSize>(m_ear_count) * HISTOGRAM_ENTRIES * sizeof(uint32_t)};
 
     // Both land in the same host-visible block, which the arena maps once: one allocation and one
     // mapping for the pair, and each buffer's address is an interior pointer into it.
-    m_ears_mapped = createArenaBuffer(device, m_host_arena, ear_bytes, m_ears);
+    void* const ears_mapped{createArenaBuffer(device, m_host_arena, ear_bytes, m_ears)};
     m_histogram_mapped = createArenaBuffer(device, m_host_arena, histogram_bytes, m_histogram);
 
-    // Ears default to the origin rather than to whatever the allocator left behind, so a dispatch
-    // recorded before setEars gathers from a defined place instead of from uninitialised floats.
-    std::memset(m_ears_mapped, 0, static_cast<size_t>(ear_bytes));
+    // One float4 per ear, including the shader's padding. The same list sizes both buffers.
+    for (size_t ear{0u}; ear < ears.size(); ++ear) {
+        const MathLib::Vec4 padded{MathLib::Vec4::fromVec3(ears[ear], 0.0f)};
+        std::memcpy(static_cast<std::byte*>(ears_mapped) + (ear * sizeof(padded)), &padded, sizeof(padded));
+    }
     std::memset(m_histogram_mapped, 0, static_cast<size_t>(histogram_bytes));
 
-    m_logger->logInfo("Acoustic pass allocated: " + std::to_string(max_ears) + " ears, " + std::to_string(Acoustics::BAND_COUNT) + " bands by "
+    m_logger->logInfo("Acoustic pass allocated: " + std::to_string(m_ear_count) + " ears, " + std::to_string(Acoustics::BAND_COUNT) + " bands by "
         + std::to_string(Acoustics::BIN_COUNT) + " bins, " + std::to_string(histogram_bytes) + " bytes of histogram.");
 
     std::array<vk::DescriptorSetLayoutBinding, 6> bindings{};
@@ -188,54 +204,9 @@ AcousticTracer::AcousticTracer(const Device& device, const World& world, const s
             .layout = *m_pipeline_layout}};
 }
 
-void AcousticTracer::setEars(const std::vector<MathLib::Vec3>& ears)
+void AcousticTracer::record(const vk::raii::CommandBuffer& command_buffer) const
 {
-    if (ears.size() > m_max_ears) {
-        throw std::runtime_error{"More ears than this acoustic pass was built for."};
-    }
-
-    // The shader reads float4 because a StructuredBuffer of float3 would be padded to 16 bytes
-    // anyway; writing the padding explicitly keeps the host and the device agreeing about stride.
-    std::vector<MathLib::Vec4> padded;
-    padded.reserve(ears.size());
-    for (const MathLib::Vec3& ear : ears) {
-        padded.push_back(MathLib::Vec4::fromVec3(ear, 0.0f));
-    }
-
-    std::memcpy(m_ears_mapped, padded.data(), padded.size() * sizeof(MathLib::Vec4));
-
-    m_ear_count = static_cast<uint32_t>(ears.size());
-}
-
-void AcousticTracer::record(const vk::raii::CommandBuffer& command_buffer, const Acoustics::GatherConfig& config) const
-{
-    // No ears placed is a dispatch of nothing rather than an error: setEars has simply not been
-    // called yet, and a workgroup count of zero is not a legal dispatch.
-    if (m_ear_count == 0u) {
-        return;
-    }
-
-    /*
-        Check the fixed-point product before dispatching, rather than discovering the wrap in a
-        histogram where it would read as an arrival quieter than the one before it.
-
-        The worst case is every ray depositing into the same bin at the loudest amplitude the inputs
-        allow: one deposit per ray per segment, and a ray makes `max_order + 1` segments — the direct
-        one plus one per reflection. Both the source table and the band spectrum are authored by the
-        caller and neither is bounded by anything, so both belong in the product; spreading and air
-        can only ever attenuate, so they are safely ignored.
-    */
-    const float loudest_band{std::max({config.hum_spectrum[0], config.hum_spectrum[1], config.hum_spectrum[2], config.hum_spectrum[3]})};
-    const double loudest_deposit{static_cast<double>(m_loudest_source) * static_cast<double>(loudest_band) * static_cast<double>(FIXED_POINT_SCALE)};
-
-    const uint64_t segments{static_cast<uint64_t>(config.direction_count) * (static_cast<uint64_t>(config.max_order) + 1u)};
-    const double worst_case_total{static_cast<double>(segments) * loudest_deposit};
-
-    if (worst_case_total > static_cast<double>(UINT32_MAX)) {
-        throw std::runtime_error{"Acoustic ray budget can overflow the fixed-point histogram: " + std::to_string(segments) + " segments at up to "
-            + std::to_string(static_cast<double>(m_loudest_source * loudest_band)) + " each."};
-    }
-
+    const Acoustics::GatherConfig& config{m_config};
     const AcousticPushConstants push{.hum_spectrum = MathLib::Vec4{config.hum_spectrum[0], config.hum_spectrum[1], config.hum_spectrum[2], config.hum_spectrum[3]},
         .air_absorption_db_per_km = MathLib::Vec4{config.air_absorption_db_per_km[0], config.air_absorption_db_per_km[1], config.air_absorption_db_per_km[2],
             config.air_absorption_db_per_km[3]},
@@ -254,10 +225,9 @@ void AcousticTracer::record(const vk::raii::CommandBuffer& command_buffer, const
         One workgroup per ear, which is what makes the histogram a shared-memory reduction with no
         cross-workgroup contention at all.
 
-        The workgroup's own size is deliberately not named here. It is 64 threads, declared once in
-        `acoustics.slang`'s `numthreads`, and the host has no business knowing it: the dispatch is
-        counted in ears, and each thread strides over the direction set by itself. A copy of the
-        number on this side would be a second place for it to be wrong.
+        The dispatch counts ears. Each lane steps through the directions by WORKGROUP_SIZE.
+        Keep the stride in Acoustics::deviceBudgetFits, WORKGROUP_SIZE and numthreads in
+        acoustics.slang in step. The host checks that the last increment cannot wrap.
     */
     command_buffer.dispatch(m_ear_count, 1u, 1u);
 
@@ -286,24 +256,14 @@ void AcousticTracer::record(const vk::raii::CommandBuffer& command_buffer, const
     command_buffer.pipelineBarrier2(vk::DependencyInfo{.memoryBarrierCount = 1u, .pMemoryBarriers = &histogram_visible});
 }
 
-Acoustics::ImpulseResponse AcousticTracer::read(uint32_t ear_index) const
+std::vector<Acoustics::ImpulseResponse> AcousticTracer::read() const
 {
-    /*
-        Against the ears actually placed rather than against the buffer's capacity, which is the
-        tighter of the two bounds and the one a caller can violate meaningfully: reading ear three of
-        two is asking for a response that was never gathered, and the histogram slot behind it holds
-        whatever the last dispatch that used it left there.
-    */
-    if (ear_index >= m_ear_count) {
-        throw std::runtime_error{"Acoustic readback asked for an ear that was never placed."};
+    std::vector<Acoustics::ImpulseResponse> responses(m_ear_count);
+    const uint32_t* fixed{static_cast<const uint32_t*>(m_histogram_mapped)};
+    for (Acoustics::ImpulseResponse& response : responses) {
+        for (float& bin : response.bins) {
+            bin = static_cast<float>(*fixed++) / Acoustics::FIXED_POINT_SCALE;
+        }
     }
-
-    Acoustics::ImpulseResponse response{};
-
-    const uint32_t* const fixed{static_cast<const uint32_t*>(m_histogram_mapped) + (static_cast<size_t>(ear_index) * HISTOGRAM_ENTRIES)};
-    for (uint32_t entry{0u}; entry < HISTOGRAM_ENTRIES; ++entry) {
-        response.bins[entry] = static_cast<float>(fixed[entry]) / FIXED_POINT_SCALE;
-    }
-
-    return response;
+    return responses;
 }
