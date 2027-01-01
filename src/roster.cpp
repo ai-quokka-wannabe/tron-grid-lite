@@ -268,21 +268,20 @@ namespace RosterLib
 
     MathLib::Vec3 worldFromBody(const Pose& pose, const MathLib::Vec3& body_point) noexcept
     {
-        /*
-            The same rotation forwardFor applies to -Z, applied to an arbitrary point: a right-handed
-            yaw about +Y carries (x, z) to (x cos + z sin, z cos - x sin). At yaw zero this is the
-            identity, so a sensor's body position is simply an offset from where the body stands.
-        */
-        const float sin_yaw{std::sin(pose.yaw)};
-        const float cos_yaw{std::cos(pose.yaw)};
-        return pose.position + MathLib::Vec3{(body_point.x * cos_yaw) + (body_point.z * sin_yaw), body_point.y, (body_point.z * cos_yaw) - (body_point.x * sin_yaw)};
+        return pose.position + worldDirectionFromBody(pose, body_point);
     }
 
     MathLib::Vec3 worldDirectionFromBody(const Pose& pose, const MathLib::Vec3& body_direction) noexcept
     {
+        // The same rotation as poseTransform on the stage. Pitch about the body's right hand
+        // raises the nose (-Z), then yaw carries the tilted direction into the world.
+        const float sin_pitch{std::sin(pose.pitch)};
+        const float cos_pitch{std::cos(pose.pitch)};
+        const float y{(body_direction.y * cos_pitch) - (body_direction.z * sin_pitch)};
+        const float z{(body_direction.z * cos_pitch) + (body_direction.y * sin_pitch)};
         const float sin_yaw{std::sin(pose.yaw)};
         const float cos_yaw{std::cos(pose.yaw)};
-        return MathLib::Vec3{(body_direction.x * cos_yaw) + (body_direction.z * sin_yaw), body_direction.y, (body_direction.z * cos_yaw) - (body_direction.x * sin_yaw)};
+        return MathLib::Vec3{(body_direction.x * cos_yaw) + (z * sin_yaw), y, (z * cos_yaw) - (body_direction.x * sin_yaw)};
     }
 
     Roster::Roster(const std::filesystem::path& directory, std::string_view identifier, uint32_t creature_count, GroundFunction ground) :

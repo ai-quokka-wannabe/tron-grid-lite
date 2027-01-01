@@ -74,8 +74,8 @@ public:
 
         Called once per tick, after physics and before any sense is filled — the same moment
         `SensesSource::beginTick` exists for, and the reason it exists. The transform is the pose's
-        own yaw-then-translate, so a point of the body lands exactly where `worldFromBody` says it
-        does; the two are held together by a test rather than by hope.
+        local pitch, world yaw and translation, so a point of the body lands exactly where
+        `worldFromBody` puts it. A test compares the two transforms.
 
         \param creatures The same roster, in the same order, that construction saw.
     */
@@ -220,6 +220,6 @@ private:
     std::vector<uint32_t> m_triangle_offsets;
 };
 
-//! The world transform of a pose: yaw about +Y, then translation — the matrix twin of
+//! The world transform applies local pitch, yaw about +Y and translation. It is the matrix twin of
 //! `RosterLib::worldFromBody`, and the tests hold the two to each other.
 [[nodiscard]] MathLib::Mat4 poseTransform(const RosterLib::Pose& pose);

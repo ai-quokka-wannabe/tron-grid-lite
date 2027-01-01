@@ -86,6 +86,7 @@ TEST_CASE(a_modelled_creature_stands_exactly_where_its_pose_says)
 {
     std::vector<RosterLib::Creature> creatures;
     creatures.push_back(modelledCreature(7u, MathLib::Vec3{2.0f, 1.0f, -3.0f}, 0.7f));
+    creatures.front().pose.pitch = 0.5f;
 
     Stage stage{littleGrid(), littleMaterials(), creatures};
 
@@ -95,10 +96,9 @@ TEST_CASE(a_modelled_creature_stands_exactly_where_its_pose_says)
     TEST_CHECK_EQUAL(stage.instanceOf(7u).count, 1u);
 
     /*
-        The transform twin: a body point carried by the instance's matrix must land exactly where
-        `worldFromBody` carries it one point at a time, because the eyes ride the matrix and the
-        ears ride the function, and an ear that disagreed with its own eye about where the body
-        stands would be a defect no single sense could see.
+        The stage places the mesh by its instance matrix. Both eyes and ears place
+        their origins with `worldFromBody`. A tilted head must carry the same body
+        point to the same place by either route.
     */
     const MathLib::Vec3 body_point{0.1f, 0.05f, -0.2f};
     const MathLib::Vec3 expected{RosterLib::worldFromBody(creatures[0].pose, body_point)};

@@ -59,17 +59,7 @@ void GridSensesSource::beginTick(const std::vector<RosterLib::Creature>& creatur
             }
         }
 
-        if (poses.size() != m_last_body_poses.size()) {
-            m_bodies_moved = true;
-        } else {
-            for (size_t index{0u}; index < poses.size(); ++index) {
-                if ((!(poses[index].position == m_last_body_poses[index].position)) || (poses[index].yaw != m_last_body_poses[index].yaw)) {
-                    m_bodies_moved = true;
-                    break;
-                }
-            }
-        }
-
+        m_bodies_moved = poses != m_last_body_poses;
         m_last_body_poses = std::move(poses);
 
         /*
@@ -370,7 +360,7 @@ void GridSensesSource::fillVision(const RosterLib::Creature& creature, TglSenses
 
     CreatureVision& state{visionStateFor(body)};
 
-    const bool pose_changed{(!state.solved) || m_bodies_moved || (!(state.position == creature.pose.position)) || (state.yaw != creature.pose.yaw)};
+    const bool pose_changed{(!state.solved) || m_bodies_moved || (state.m_pose != creature.pose)};
     if (pose_changed) {
         /*
             One flat batch for everything this creature sees: eye samples first, in eye order and
@@ -469,8 +459,7 @@ void GridSensesSource::fillVision(const RosterLib::Creature& creature, TglSenses
         }
         state.irradiance = (body.irradiance_sample_count == 0u) ? 0.0f : (irradiance_total / static_cast<float>(body.irradiance_sample_count));
 
-        state.position = creature.pose.position;
-        state.yaw = creature.pose.yaw;
+        state.m_pose = creature.pose;
         state.solved = true;
     }
 

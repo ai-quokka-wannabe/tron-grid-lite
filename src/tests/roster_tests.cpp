@@ -100,6 +100,20 @@ TEST_CASE(a_body_point_is_carried_by_the_pose)
     TEST_CHECK(near(ahead.z, 0.0f));
 }
 
+TEST_CASE(a_pitched_head_carries_its_eyes_and_ears_up_with_the_nose)
+{
+    // A quarter turn to the left, then 30 degrees nose up. The ear sits 20 cm along the eye ray.
+    const RosterLib::Pose pose{.position = MathLib::Vec3{1.0f, 2.0f, 3.0f}, .yaw = 1.5707964f, .pitch = 0.5235988f};
+    const MathLib::Vec3 ray{RosterLib::worldDirectionFromBody(pose, MathLib::Vec3{0.0f, 0.0f, -1.0f})};
+    const MathLib::Vec3 ear{RosterLib::worldFromBody(pose, MathLib::Vec3{0.0f, 0.0f, -0.2f})};
+    TEST_CHECK(near(ray.x, -std::sqrt(0.75f)));
+    TEST_CHECK(near(ray.y, 0.5f));
+    TEST_CHECK(near(ray.z, 0.0f));
+    TEST_CHECK(near(ear.x, 1.0f + (0.2f * ray.x)));
+    TEST_CHECK(near(ear.y, 2.1f));
+    TEST_CHECK(near(ear.z, 3.0f));
+}
+
 TEST_CASE(the_senses_source_is_asked_once_per_creature_per_tick)
 {
     /*

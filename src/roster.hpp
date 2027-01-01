@@ -91,12 +91,14 @@ namespace RosterLib
         //! Radians about the body's right hand, positive nose up: a chain's segments pitch as
         //! their own vertices meet the floor; a single body is level at zero.
         float pitch{0.0f};
+
+        [[nodiscard]] bool operator==(const Pose&) const = default;
     };
 
     //! The direction a body faces at a given yaw, in world space. Unit length.
     [[nodiscard]] MathLib::Vec3 forwardFor(float yaw) noexcept;
 
-    //! A body-frame point carried into world space by a pose: rotated by the yaw, then translated.
+    //! A body-frame point carried into world space by the body's pitch, yaw and translation.
     //! This is how a sensor's position on the body becomes the place it senses from.
     [[nodiscard]] MathLib::Vec3 worldFromBody(const Pose& pose, const MathLib::Vec3& body_point) noexcept;
 

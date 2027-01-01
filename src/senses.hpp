@@ -234,8 +234,7 @@ private:
     //! Everything one creature last saw, and the pose it saw it from.
     struct CreatureVision {
         uint64_t creature_id{0u};
-        MathLib::Vec3 position{};
-        float yaw{0.0f};
+        RosterLib::Pose m_pose{};
         bool solved{false};
         std::vector<std::vector<AlignedFloat4>> eye_samples; //!< One aligned block per eye.
         float irradiance{0.0f};
