@@ -386,11 +386,12 @@ the answer should be as few as a constructor genuinely needs.
 
 Constructor failures can keep their exceptions. The other cases need different answers:
 
-- **Programmer errors, 5** — `AcousticTracer::setEars`, `::record` twice, `::read`, and
-  `PostProcess::resize`. Every caller is our own code passing a count it already knows. These are not
-  errors at all; they are either assertions or a signature that cannot express the mistake.
+- **Programmer errors** — `PostProcess::resize` still receives an independent frame count
+  and list of views. Both should come from the tracer.
 - **Environment failures** — `findMemoryType` still throws outside constructors.
 
+- [x] **The acoustic pass.** One list of ears now sizes both buffers, the dispatch and its
+      readback. The constructor checks the budget before allocating them.
 - [x] **Frame files.** Recording checks creation of the output directory and each frame,
       including the final flush. An ordinary write failure returns the mapped memory to the
       device before the recorder reports which file failed.

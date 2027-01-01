@@ -23,6 +23,32 @@
 namespace Acoustics
 {
 
+    bool validDeviceLevels(const GatherConfig& config, const std::vector<float>& source_strengths) noexcept
+    {
+        // A maximum alone can miss a NaN. Check every entry before taking the loudest,
+        // and rule out gain on the path from the source to the histogram.
+        const auto valid = [](float level) {
+            return std::isfinite(level) && (level >= 0.0f);
+        };
+        return std::ranges::all_of(source_strengths, valid) && std::ranges::all_of(config.hum_spectrum, valid)
+            && std::ranges::all_of(config.air_absorption_db_per_km, valid) && valid(config.reflection_attenuation) && (config.reflection_attenuation <= 1.0f);
+    }
+
+    bool deviceBudgetFits(const uint32_t direction_count, const uint32_t max_order, const float loudest_source, const float loudest_band) noexcept
+    {
+        // Each shader lane advances by WORKGROUP_SIZE, even after its last ray. The
+        // reflection loop includes max_order and must also be able to step past it.
+        constexpr uint32_t WORKGROUP_SIZE{64u};
+        if ((direction_count > (UINT32_MAX - (WORKGROUP_SIZE - 1u))) || (max_order == UINT32_MAX)) {
+            return false;
+        }
+        const uint64_t segments{static_cast<uint64_t>(direction_count) * (static_cast<uint64_t>(max_order) + 1u)};
+        // The shader rounds each deposit before adding it. Rounding just the final sum
+        // misses a carry in every segment when the scaled energy ends in half a unit.
+        const float deposit{std::floor((loudest_source * loudest_band * FIXED_POINT_SCALE) + 0.5f)};
+        return (static_cast<double>(segments) * static_cast<double>(deposit)) <= static_cast<double>(UINT32_MAX);
+    }
+
     namespace
     {
 

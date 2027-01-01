@@ -1349,6 +1349,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Check the acoustic budget as the shader spends it.** Each deposit rounds before
+  it joins a bin. Multiplying first could miss an overflow. One list of ears now sets
+  the buffer sizes, the dispatch count and the order of the returned responses.
+
 - **A failed recording releases its readback.** The recorder checks the directory and
   the frame file, including the final flush. A failed open or write now returns a status
   so that the recorder unmaps the frame before reporting the path and stopping.

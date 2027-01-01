@@ -28,6 +28,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 namespace
@@ -120,6 +121,65 @@ namespace
     }
 
 } // namespace
+
+TEST_CASE(the_last_stride_and_the_last_reflection_must_not_wrap)
+{
+    // One fixed-point unit per direction fits even at UINT32_MAX. Only the loop counters are at risk.
+    constexpr float BAND{1.25f / Acoustics::FIXED_POINT_SCALE};
+    constexpr uint32_t LAST_SAFE{4'294'967'232u};
+    TEST_CHECK(Acoustics::deviceBudgetFits(LAST_SAFE, 0u, 1.0f, BAND));
+    TEST_CHECK(!Acoustics::deviceBudgetFits(LAST_SAFE + 1u, 0u, 1.0f, BAND));
+    TEST_CHECK(!Acoustics::deviceBudgetFits(UINT32_MAX, 0u, 1.0f, BAND));
+    TEST_CHECK(!Acoustics::deviceBudgetFits(1u, UINT32_MAX, 0.0f, BAND));
+}
+
+TEST_CASE(the_device_budget_requires_air_and_reflection_to_only_attenuate)
+{
+    Acoustics::GatherConfig config{plainConfig()};
+    config.direction_count = 1u;
+    config.max_order = 0u;
+    const std::vector<float> strengths{16383.0f};
+    TEST_CHECK(Acoustics::deviceBudgetFits(config.direction_count, config.max_order, strengths.front(), 1.0f));
+    TEST_CHECK(Acoustics::validDeviceLevels(config, strengths));
+
+    // At a metre even this slight gain would take a single deposit beyond UINT32_MAX.
+    config.air_absorption_db_per_km.back() = -1.0f;
+    TEST_CHECK(!Acoustics::validDeviceLevels(config, strengths));
+    config.air_absorption_db_per_km.back() = std::numeric_limits<float>::quiet_NaN();
+    TEST_CHECK(!Acoustics::validDeviceLevels(config, strengths));
+    config.air_absorption_db_per_km.back() = std::numeric_limits<float>::infinity();
+    TEST_CHECK(!Acoustics::validDeviceLevels(config, strengths));
+    config.air_absorption_db_per_km.back() = 76.6f;
+    TEST_CHECK(Acoustics::validDeviceLevels(config, strengths));
+
+    config.reflection_attenuation = 1.01f;
+    TEST_CHECK(!Acoustics::validDeviceLevels(config, strengths));
+    config.reflection_attenuation = 0.0f;
+    TEST_CHECK(Acoustics::validDeviceLevels(config, strengths));
+    TEST_CHECK(!Acoustics::validDeviceLevels(config, {1.0f, std::numeric_limits<float>::quiet_NaN()}));
+    config.hum_spectrum.back() = -1.0f;
+    TEST_CHECK(!Acoustics::validDeviceLevels(config, strengths));
+}
+
+TEST_CASE(the_first_reflection_can_fill_the_histogram)
+{
+    // At unit strength a direct arrival costs 2^18 units. With one reflection
+    // 8,192 directions could deposit 2^32 units in the same bin.
+    TEST_CHECK(Acoustics::deviceBudgetFits(8192u, 0u, 1.0f, 1.0f));
+    TEST_CHECK(Acoustics::deviceBudgetFits(8191u, 1u, 1.0f, 1.0f));
+    TEST_CHECK(!Acoustics::deviceBudgetFits(8192u, 1u, 1.0f, 1.0f));
+}
+
+TEST_CASE(the_device_budget_counts_each_rounded_deposit_before_the_sum)
+{
+    // At 2^20 segments, 4095 units each fit and 4096 each fill exactly 2^32.
+    // The shader adds half a unit before the integer conversion at every deposit.
+    constexpr uint32_t SEGMENTS{1u << 20u};
+    TEST_CHECK(Acoustics::deviceBudgetFits(SEGMENTS, 0u, 1.0f, 4095.0f / Acoustics::FIXED_POINT_SCALE));
+    TEST_CHECK(!Acoustics::deviceBudgetFits(SEGMENTS, 0u, 1.0f, 4095.5f / Acoustics::FIXED_POINT_SCALE));
+    TEST_CHECK(!Acoustics::deviceBudgetFits(SEGMENTS, 0u, 4095.5f / Acoustics::FIXED_POINT_SCALE, 1.0f));
+    TEST_CHECK(!Acoustics::deviceBudgetFits(SEGMENTS, 0u, 1.0f, 4096.0f / Acoustics::FIXED_POINT_SCALE));
+}
 
 TEST_CASE(the_gather_is_bit_identical_between_runs)
 {

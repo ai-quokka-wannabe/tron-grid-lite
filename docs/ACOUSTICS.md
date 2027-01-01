@@ -1320,10 +1320,14 @@ reflections the order cap allows add 1.8 dB more. **The whole delivered response
 bits of resolution on the quietest arrival the cap permits and, against a worst case of 2,048 directions
 by four orders, 10,240 full-strength deposits landing in one bin — a ray makes `max_order + 1`
 segments, the direct one plus one per reflection, which is the off-by-one this sentence used to make.
-`2^18 × 10,240` is about `2.7 × 10^9`, inside a `uint`
-with a bit to spare. Those two numbers are coupled, so **assert the product at dispatch time** rather
-than discovering the wrap in a histogram. The quantisation floor and the saturation bound both belong in
-the shader's header comment, next to the scale.
+`2^18 × 10,240` is about `2.7 × 10^9`, inside a `uint`. Before allocating buffers, the tracer's
+constructor rounds the loudest scaled deposit with `floor(energy × 2^18 + 0.5)`, just as the
+shader does for each arrival. It then multiplies by the number of segments. At 1,048,576
+segments, 4,095.5 units per arrival round to 4,096 and the sum reaches 2³², one too many.
+
+The constructor also checks the shader counters. With a stride of 64, at most 4,294,967,232
+directions leave every lane room to step past its final ray. The reflection counter must
+likewise be able to advance past `max_order`.
 
 Conventions that must be chosen once and written down:
 
