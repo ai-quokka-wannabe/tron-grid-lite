@@ -16,6 +16,7 @@
 #include "postprocess.hpp"
 #include "spirv.hpp"
 #include "device.hpp"
+#include "tracer.hpp"
 #include "vulkan_helpers.hpp"
 #include <algorithm>
 #include <array>
@@ -91,29 +92,13 @@ namespace
 
 } // namespace
 
-PostProcess::PostProcess(const Device& device, uint32_t frames_in_flight, const std::string& bloom_shader_path, const std::string& postprocess_shader_path,
-    LoggingLib::Logger& logger) :
+PostProcess::PostProcess(const Device& device, const std::string& bloom_shader_path, const std::string& postprocess_shader_path, LoggingLib::Logger& logger) :
     m_device(&device),
     m_logger(&logger),
-    m_frames_in_flight(frames_in_flight),
     m_image_arena(device, vk::MemoryPropertyFlagBits::eDeviceLocal, IMAGE_BLOCK_BYTES)
 {
     m_bloom_layout = makeStorageImageLayout(m_device->get(), 3u);
     m_postprocess_layout = makeStorageImageLayout(m_device->get(), 3u);
-
-    /*
-        The pyramid depth is not known until the first resize, so the pool is sized for the deepest
-        chain the limits allow. Descriptor sets are cheap; reallocating a pool mid-frame is not.
-    */
-    const uint32_t max_bloom_sets_per_frame{(2u * MAX_BLOOM_MIPS) - 1u};
-    const uint32_t max_sets{m_frames_in_flight * (max_bloom_sets_per_frame + 1u)};
-
-    const vk::DescriptorPoolSize pool_size{.type = vk::DescriptorType::eStorageImage, .descriptorCount = 3u * max_sets};
-
-    // eFreeDescriptorSet because vk::raii::DescriptorSets frees its sets when destroyed, which a
-    // pool created without the flag rejects.
-    m_descriptor_pool = vk::raii::DescriptorPool{m_device->get(),
-        vk::DescriptorPoolCreateInfo{.flags = vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet, .maxSets = max_sets, .poolSizeCount = 1u, .pPoolSizes = &pool_size}};
 
     const vk::PushConstantRange bloom_range{.stageFlags = vk::ShaderStageFlagBits::eCompute, .offset = 0u, .size = sizeof(BloomPushConstants)};
     m_bloom_pipeline_layout = vk::raii::PipelineLayout{m_device->get(),
@@ -197,13 +182,11 @@ void PostProcess::computeBloomExtents()
     }
 }
 
-void PostProcess::resize(vk::Extent2D extent, const std::vector<vk::ImageView>& hdr_views)
+void PostProcess::resize(const Tracer& tracer)
 {
-    /*
-        The zero-extent check comes first, and the order matters. A minimised window means the
-        tracer created no output images, so there are no HDR views to count — checking the count
-        first turns a minimised launch into a fatal error. See the note in Tracer::resize.
-    */
+    // A minimised window has no output to sample. Clear the previous frame before asking
+    // for the tracer's views, as they may still be the last non-zero set.
+    const vk::Extent2D extent{tracer.extent()};
     if ((extent.width == 0u) || (extent.height == 0u)) {
         m_extent = vk::Extent2D{0u, 0u};
         m_bloom_extents.clear();
@@ -216,10 +199,7 @@ void PostProcess::resize(vk::Extent2D extent, const std::vector<vk::ImageView>& 
         return;
     }
 
-    if (hdr_views.size() != m_frames_in_flight) {
-        throw std::runtime_error{"The post-process stage needs one HDR view per frame in flight."};
-    }
-
+    const std::vector<vk::ImageView> hdr_views{tracer.outputViews()};
     m_extent = extent;
     computeBloomExtents();
 
@@ -234,6 +214,22 @@ void PostProcess::resize(vk::Extent2D extent, const std::vector<vk::ImageView>& 
     // an image is still bound to is undefined behaviour, which is why this line follows the clears
     // rather than leading them.
     m_image_arena.reset();
+
+    // Size every output from the actual views. The pool covers the deepest possible
+    // pyramid and survives ordinary resizes. Its old sets have already been released.
+    if (hdr_views.size() != m_frames_in_flight) {
+        m_frames_in_flight = static_cast<uint32_t>(hdr_views.size());
+        constexpr uint32_t MAX_BLOOM_SETS_PER_FRAME{(2u * MAX_BLOOM_MIPS) - 1u};
+        const uint32_t max_sets{m_frames_in_flight * (MAX_BLOOM_SETS_PER_FRAME + 1u)};
+
+        const vk::DescriptorPoolSize pool_size{.type = vk::DescriptorType::eStorageImage, .descriptorCount = 3u * max_sets};
+
+        // eFreeDescriptorSet because vk::raii::DescriptorSets frees its sets when destroyed, which a
+        // pool created without the flag rejects.
+        m_descriptor_pool = vk::raii::DescriptorPool{m_device->get(),
+            vk::DescriptorPoolCreateInfo{
+                .flags = vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet, .maxSets = max_sets, .poolSizeCount = 1u, .pPoolSizes = &pool_size}};
+    }
 
     m_bloom_mips.resize(m_frames_in_flight);
     for (uint32_t frame{0u}; frame < m_frames_in_flight; ++frame) {
