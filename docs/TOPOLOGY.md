@@ -77,10 +77,10 @@ identity and the rest become due at that moment, not before.
 
 The whole command line stays deliberately small, by the same ruling: the positional address,
 one role — `--window` (or `--replay <disk>`, the same view of a recorded world, and `--mute` to
-silence its ears) or `--program <name>` (bounded by `--ticks N` when asked) — and the utilities a
-command-line citizen owes:
-`--version` (stating the Grid's version and the wire's protocol version side by side, because
-the pair is what compatibility means here), `--verbose` for a chattier log, `--list-gpus` and
+silence its ears), `--program <name>` to act or `--watch <name>` to observe through a body.
+For either kind of creature host, a positive `--ticks N` limits the run to N calls delivered to
+the Program. Omit the option or use `--ticks 0` to stay until the world ends. The
+utilities include `--version` (the Grid version and the protocol version it was built for), `--verbose` for a chattier log, `--list-gpus` and
 `--list-programs` to see what a machine offers, `--gpu <index>` to overrule device scoring, and
 `--debug`, the serverless static inspection of the stage, which spawns its own window and never
 loads a Program. The development modes — the three verifies, the recorder, the benchmark — are
@@ -167,9 +167,9 @@ accidentally network-shaped from the start:
    has finished with.
 3. **The creature host** updates its stage, renders its creature's senses from authoritative
    tick-N state (never interpolated — a Program fed fabricated poses is the divergence class the
-   audit warns about), calls `program_tick`, and sends `ACTIONS` tagged for the tick the world
-   will step next — N+1 when the Program kept pace, later when it did not: the host reads the wire
-   again before it speaks, so a slow Program's intent is never tagged for a tick already stepped.
+   audit warns about) and calls `program_tick`. Only an acting host sends `ACTIONS`. It drains the
+   wire again before tagging the intent for the next known world step. A watcher keeps its body
+   and answers `PING` with `PONG` without sending an intent.
 4. **Master Control** accepts actions through a published window: an `ACTIONS` tagged for tick T
    is accepted while `T ∈ [N, N+1)` relative to the tick N being stepped — stale intents lose to
    newer ones (latest wins, deduplicated by creature and tick), and an intent tagged for a far
@@ -181,13 +181,17 @@ accidentally network-shaped from the start:
    creature stepped before any word could have reached it (a host learns of a tick from its
    telling), and is recorded as `before_first_intent`, never as a refusal.
 
-**Silence has two authors, and the rules differ because the information differs** (the owner's
+**A watcher deliberately sends no actions.** It rezzes one passive body and receives the
+same rows, sounds and letter as an acting host. The host discards any requests its Program
+writes. There is no earlier intent to repeat. See [the watcher example](WATCHING.md).
+
+**In acting mode silence has two authors** (the owner's
 ruling, 2026-08-21 — the audit found briefs 12 and 14 disagreeing and the distillation had
 silently picked a side):
 
-- **A silent Program** — one that writes nothing into its zeroed `TglActions` — has *said*
-  something: zero intent. Its host sends the zeroes, and the creature brakes to a stop, exactly
-  the ABI's own sentence. No network rule may overwrite an intent a Program actually expressed.
+- **A silent Program in an acting host** — one that writes nothing into its zeroed `TglActions` — has *said*
+  something. Its host sends an explicit zero intent. The body's actuators and the world's
+  physics determine its response. No network rule may overwrite an intent a Program expressed.
 - **A silent network** — a missing `ACTIONS` where the host's connection still lives — has said
   *nothing*, and the world must not fabricate a brake the Program never asked for. Master
   Control re-applies the last accepted intent for up to `LNK_ACTIONS_REPEAT_TICKS` (one tick —

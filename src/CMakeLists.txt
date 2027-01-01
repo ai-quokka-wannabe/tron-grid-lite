@@ -228,4 +228,17 @@ install(FILES ${LNK_LIBRARY_FILE} DESTINATION .)
 # An empty programs/ directory too, so the shipped tree shows where a Program goes.
 install(DIRECTORY DESTINATION programs)
 
+# The example lives in the build tree. Installing the Grid still leaves Program choice to the User.
+add_library(tgl_watcher SHARED ../examples/watcher.c)
+target_link_libraries(tgl_watcher PRIVATE program_abi)
+set_target_properties(tgl_watcher PROPERTIES
+    C_STANDARD 17
+    C_STANDARD_REQUIRED ON
+    LIBRARY_OUTPUT_DIRECTORY "$<TARGET_FILE_DIR:${PROJECT_NAME}>/programs"
+    RUNTIME_OUTPUT_DIRECTORY "$<TARGET_FILE_DIR:${PROJECT_NAME}>/programs"
+)
+if(WIN32)
+    set_target_properties(tgl_watcher PROPERTIES PREFIX "")
+endif()
+
 add_subdirectory(tests)

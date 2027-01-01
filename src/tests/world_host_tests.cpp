@@ -20,6 +20,7 @@
     with no traced senses - which is exactly the part the wire host owns.
 */
 
+#include "../acoustics.hpp"
 #include "../roster.hpp"
 #include "../world_client.hpp"
 #include "../world_host.hpp"
@@ -32,6 +33,7 @@
 #include <future>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -125,6 +127,27 @@ namespace
             return std::async(std::launch::async, [this, tick]() {
                 acceptAndWelcome(tick, 9u);
             });
+        }
+
+        //! Ask for a PONG, then check every message before it for a forbidden ACTIONS frame.
+        void checkSilentHost(WorldHostLib::Host& host)
+        {
+            check(m_library.vtable().send_ping(m_connection, 42u), "send_ping");
+            flush();
+            const std::chrono::steady_clock::time_point deadline{std::chrono::steady_clock::now() + PATIENCE};
+            while (std::chrono::steady_clock::now() < deadline) {
+                (void)host.poll();
+                LnkMessageView view{};
+                const LnkStatus status{m_library.vtable().poll(m_connection, &view)};
+                if (status == LNK_OK) {
+                    TEST_CHECK_EQUAL(view.type, LNK_MSG_PONG);
+                    TEST_CHECK_EQUAL(view.as.pong.nonce, 42u);
+                    return;
+                }
+                TEST_CHECK_EQUAL(status, LNK_NOTHING_YET);
+                std::this_thread::sleep_for(std::chrono::milliseconds{1});
+            }
+            throw std::runtime_error{"The watcher did not answer PING."};
         }
 
         //! Poll until a message of `type` arrives, answering PINGs, keeping what it says.
@@ -596,6 +619,148 @@ TEST_CASE(the_host_rezzes_its_bodies_reads_the_telling_and_sends_the_programs_in
     }
     TEST_CHECK(!roster.creatures().front().grounded);
     TEST_CHECK(roster.creatures().front().contacts.empty());
+}
+
+TEST_CASE(a_partial_pong_leaves_on_the_next_poll_without_another_ping_or_intent)
+{
+    // One PING and then silence. Link accepts the PONG but the first flush leaves it queued.
+    struct Exchange {
+        bool m_ping{true};
+        std::uint32_t m_replies{0u};
+        std::uint32_t m_flushes{0u};
+        std::uint64_t m_queued{0u};
+        std::uint64_t m_delivered{0u};
+    };
+    static thread_local Exchange exchange{};
+    exchange = {};
+    LnkClientVTable link{};
+    link.poll = [](LnkClient*, LnkMessageView* view) -> LnkStatus {
+        if (!exchange.m_ping) {
+            return LNK_NOTHING_YET;
+        }
+        exchange.m_ping = false;
+        view->type = LNK_MSG_PING;
+        view->as.ping.nonce = 42u;
+        return LNK_OK;
+    };
+    link.send_pong = [](LnkClient*, const std::uint64_t nonce) -> LnkStatus {
+        ++exchange.m_replies;
+        exchange.m_queued = nonce;
+        return LNK_OK;
+    };
+    link.flush = [](LnkClient*, std::uint8_t* complete) -> LnkStatus {
+        ++exchange.m_flushes;
+        if (exchange.m_flushes == 1u) {
+            *complete = 0u;
+        } else {
+            *complete = 1u;
+            exchange.m_delivered = exchange.m_queued;
+            exchange.m_queued = 0u;
+        }
+        return LNK_OK;
+    };
+
+    WorldHostLib::Wire wire{link};
+    LnkMessageView view{};
+    TEST_CHECK(!wire.poll(nullptr, view));
+    TEST_CHECK_EQUAL(exchange.m_flushes, 1u);
+    TEST_CHECK_EQUAL(exchange.m_queued, 42u);
+    TEST_CHECK_EQUAL(exchange.m_delivered, 0u);
+    TEST_CHECK(!wire.poll(nullptr, view));
+    TEST_CHECK_EQUAL(exchange.m_delivered, 42u);
+    TEST_CHECK_EQUAL(exchange.m_queued, 0u);
+    TEST_CHECK(!wire.poll(nullptr, view));
+    TEST_CHECK_EQUAL(exchange.m_replies, 1u);
+    TEST_CHECK_EQUAL(exchange.m_flushes, 2u);
+}
+
+TEST_CASE(a_watcher_receives_both_views_and_sends_only_the_keepalive)
+{
+    class PairedViews final : public RosterLib::SensesSource {
+    public:
+        void fill(const RosterLib::Creature& creature, TglSenses& senses) override
+        {
+            TEST_CHECK_EQUAL(senses.tick, (m_calls == 0u) ? 417u : 423u);
+            TEST_CHECK_EQUAL(creature.body.eye_count, 2u);
+            TEST_CHECK_EQUAL(creature.body.ear_count, 2u);
+            for (std::size_t index{0u}; index < m_ears.size(); ++index) {
+                const TglEyeDesc& eye{creature.body.eyes[index]};
+                const TglEarDesc& ear{creature.body.ears[index]};
+                TEST_CHECK_EQUAL(eye.sample_count, 1u);
+                TEST_CHECK_EQUAL(eye.channels, 1u);
+                TEST_CHECK_EQUAL(ear.band_count, Acoustics::BAND_COUNT);
+                TEST_CHECK_EQUAL(ear.bin_count, Acoustics::BIN_COUNT);
+                m_eyes[index] = TglEyeView{.samples = m_light[index].data(), .sample_count = eye.sample_count, .channels = eye.channels};
+                m_ears[index] = TglEarView{.energy = m_energy[index].data(),
+                    .arrivals = nullptr,
+                    .arrival_count = 0u,
+                    .band_count = ear.band_count,
+                    .bin_count = ear.bin_count,
+                    .reserved0 = 0u};
+            }
+            m_light[0][0] = (m_calls == 0u) ? 0.25f : 0.625f;
+            m_light[1][0] = 0.5f;
+            m_energy[0][1] = 0.125f;
+            m_energy[0][Acoustics::BIN_COUNT + 3u] = 0.125f;
+            m_energy[0].back() = (m_calls == 0u) ? 0.5f : 0.125f;
+            m_energy[1][0] = 1.0f;
+            senses.eye_count = creature.body.eye_count;
+            senses.eyes = m_eyes.data();
+            senses.ear_count = creature.body.ear_count;
+            senses.ears = m_ears.data();
+            ++m_calls;
+        }
+
+        std::uint64_t m_calls{0u};
+
+    private:
+        alignas(16) std::array<std::array<float, 4>, 2> m_light{};
+        alignas(16) std::array<std::array<float, Acoustics::BAND_COUNT * Acoustics::BIN_COUNT>, 2> m_energy{};
+        std::array<TglEyeView, 2> m_eyes{};
+        std::array<TglEarView, 2> m_ears{};
+    };
+
+    const auto run = [](const std::string_view option, const bool sample) {
+        WorldHostLib::ProgramChoice program;
+        program.select(option, sample ? "tgl_watcher" : "tgl_driver_steady");
+        RehearsalMasterControl rehearsal{};
+        RosterLib::Roster roster{sample ? std::filesystem::path{TGL_WATCHER_DIR} : fixtureDirectory(), program.identifier(), 1u, flatGround()};
+        std::future<void> server{rehearsal.welcome(400u)};
+        WorldHostLib::Host host{program.connect(rehearsal.address(), PATIENCE, roster)};
+        server.get();
+        (void)rehearsal.awaitMessage(LNK_MSG_REZ);
+        rehearsal.tellWithFood(417u, host.wireIdentity(0u));
+        const std::chrono::steady_clock::time_point deadline{std::chrono::steady_clock::now() + PATIENCE};
+        while (!host.poll()) {
+            TEST_CHECK(std::chrono::steady_clock::now() < deadline);
+            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+        }
+        TEST_CHECK_EQUAL(host.foods().size(), 2u);
+        TEST_CHECK_EQUAL(host.pews().size(), 1u);
+        PairedViews source;
+        roster.tick(source);
+        TEST_CHECK_EQUAL(source.m_calls, 1u);
+        TEST_CHECK_EQUAL(roster.creatures().front().staged.desired_forward_speed, sample ? 0.0f : 0.5f);
+        host.act();
+        if (option == "--program") {
+            TEST_CHECK_EQUAL(rehearsal.awaitMessage(LNK_MSG_ACTIONS).as.actions.desired_forward_speed, 0.5f);
+        }
+        if (sample) {
+            // The report must use the final pair, even when world ticks were skipped.
+            rehearsal.tellWithFood(423u, host.wireIdentity(0u));
+            while (!host.poll()) {
+                TEST_CHECK(std::chrono::steady_clock::now() < deadline);
+                std::this_thread::sleep_for(std::chrono::milliseconds{1});
+            }
+            roster.tick(source);
+            TEST_CHECK_EQUAL(source.m_calls, 2u);
+            host.act();
+        }
+        rehearsal.checkSilentHost(host);
+    };
+    run("--watch", true);
+    run("--watch", false);
+    run("--program", false);
 }
 
 TEST_CASE(a_departure_after_a_call_preserves_the_shape_that_sounded_it)

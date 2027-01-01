@@ -703,15 +703,14 @@ typedef struct TglSenses {
 } TglSenses;
 
 /*!
-    What the creature attempts this tick, and the only memory a Program may write across the
-    boundary. The Grid zeroes it before every call, so a Program that writes nothing coasts to a stop
-    rather than repeating last tick or reading whatever was on the stack.
+    What the creature attempts this tick. The Grid zeroes this structure before each call.
+    With --program the host sends the bounded intent to Master Control for the next step.
+    Leaving the fields untouched sends an explicit zero intent. With --watch the host sends
+    no ACTIONS, whether the Program fills these fields or leaves them untouched.
 
-    Every field is physical intent in the body frame. The Grid replaces non-finite values with zero,
-    clamps to the matching TglCreatureDesc bound, and feeds the result to the physics step as intent
-    rather than as a teleport. Sanitise precedes clamp, in that order and no other, because most
-    hand-written clamps return NaN for a NaN input and a NaN velocity becomes a NaN position and then
-    a BVH traversal that does not terminate.
+    Every field is physical intent in the body frame. The Grid replaces non-finite values with
+    zero before clamping to the body's limits. A clamp alone can pass a NaN through to the
+    velocity, the position and eventually a BVH traversal that does not terminate.
 */
 typedef struct TglActions {
     /*! Metres per second along -Z. Negative reverses. Clamped to +/- max_forward_speed. Traction
@@ -728,7 +727,7 @@ typedef struct TglActions {
         actuator clamped to zero for every plausible body was a field the Grid read and nothing
         could act on. A body feels support through TglSenses::specific_force and its contacts. */
 
-    /*! Loudness of one call emitted this tick, in the unit TglEarView::energy uses: relative to a
+    /*! Requested loudness of one call, in the unit TglEarView::energy uses: relative to a
         primary neon tube, whose authored strength is 1.0 by definition. Zero is silent, a negative
         value is treated as zero, and the result is clamped to max_vocalisation_strength.
 
@@ -737,16 +736,16 @@ typedef struct TglActions {
         Grid. What a voice sounds like is a fact about the body, authored on the Grid's side of this
         boundary as the ears are; this says only whether the voice was used, and how hard.
 
-        Like every action it is staged: the call sounds on the next tick, and that tick's ear views
-        carry its whole response — the caller's own ears included, loudest and first, which is the
-        only readback the voice has or needs. */
+        Only an acting host sends the request. A call accepted by Master Control sounds on
+        the tick the world applies it. That tick's ear views carry the response, including
+        the caller's own. A watching host sends no request. */
     float vocalisation_strength;
 
     /*! The angle each servo is asked to hold this tick, radians, joint k between segments k and
         k + 1, positive bending the chain to the creature's left; segment_count - 1 meaningful, the
         rest zero. Clamped to +/- max_joint_angle, held with no more than max_joint_torque - past
-        that a servo stalls. The muscle: which joint bends when is the Program's own gait, and
-        the Grid carries it to the world as it is. A body of one segment has none. */
+        that a servo stalls. Which joint bends when is the Program's own gait. A body of one
+        segment has none. */
     float joint_targets[TGL_SEGMENTS_MAX - 1u];
 } TglActions;
 

@@ -105,9 +105,9 @@ worm, towards one world.
 ## The Grid's Part in the Arc
 
 Of the four repositories, this one is the Grid as it is perceived: the renderer, the senses, and today's two client
-roles. One of those roles is already a piece of the arc. The creature host (`--program`) is the client every creature
-runs: one Program, its senses rendered here, its intents sent to Master Control for the world to judge; more
-creatures mean more hosts, one Program each. The other, the spectator (`--window`), is how a human watches the world
+roles. A creature host runs one Program and renders its senses here. With `--program` it sends intents to
+Master Control for the world to judge. With `--watch` it sends none. More creatures mean more hosts,
+one Program each. The other role, the spectator (`--window`), is how a human watches the world
 today. Because the senses are made here, this repository keeps the promise that holds at every step of the arc:
 whoever else is on the Grid, a Program perceives only through its own rendered senses. The rungs of the ladder are
 specified here ([PERCEPTION.md](PERCEPTION.md)), and so is the plain C ABI through which a mind of any kind plugs in
@@ -137,8 +137,8 @@ extensions. Everything here must run there.
 
 ## The Inhabitants: Programs
 
-The Programs that live on the Grid are not written in this repository, and their workings are none of this
-repository's business. Each Program is a **separate plugin** — a DLL on Windows, an SO on Linux — loaded at runtime
+Programs normally live in their own repositories. This one includes the [watcher](WATCHING.md) as a teaching
+example. Each Program is a **separate plugin** — a DLL on Windows, an SO on Linux — loaded at runtime
 behind a plain C ABI. **TronGrid Lite is the stage, not the actor.** It renders senses and applies actions. What
 happens between the two is entirely the plugin's affair, and the Grid is deliberately **agnostic about how any Program
 works inside**: a lookup table, a neural network, a hand-written reflex arc and a large model are all the same thing

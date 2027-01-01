@@ -19,7 +19,7 @@
 # the Grid for a pre-C11 toolchain, deliberately.
 
 # A whole Program, as a shared library, because that is the only way to compile TGL_PROGRAM_EXPORT
-# and the exported symbol at all — the Grid's build defines TGL_PROGRAM_IMPLEMENTATION nowhere. It is
+# and the exported symbol at all — the host executable never defines TGL_PROGRAM_IMPLEMENTATION. It is
 # also the fixture the loader will need something to load.
 add_library(tgl_test_program SHARED test_program.c)
 target_link_libraries(tgl_test_program PRIVATE program_abi)

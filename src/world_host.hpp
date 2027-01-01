@@ -22,6 +22,7 @@
 #include <chrono>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -34,8 +35,8 @@
     Program library, dialled into the world as a creature host. It rezzes each creature the
     Program drives — its bounds and the render model the Grid accepted at rez — reads the world's
     telling (`TICK_STATE` for the pose, the owner's letter `PROPRIOCEPTION` for the body's feel),
-    hands both to the roster so the Programs can tick, and sends every Program's intent back as
-    `ACTIONS`, the previous tick's intent piggybacked per the silence rules.
+    and hands both to the roster. An acting host sends each intent as `ACTIONS`, with the
+    previous tick's intent alongside. A watching host answers keepalives and sends no intent.
 
     The host has no clock of its own. It ticks the Programs when the world has told a tick whole —
     every own body's letter received after that tick's rows — and never interpolates, predicts or
@@ -43,6 +44,54 @@
 */
 namespace WorldHostLib
 {
+
+    enum class Mode {
+        Act,
+        Watch
+    };
+
+    class Host;
+
+    //! Keep the Program name and its role together from the command line to the connection.
+    class ProgramChoice {
+    public:
+        void select(std::string_view option, const std::string& identifier);
+
+        [[nodiscard]] const std::string& identifier() const noexcept
+        {
+            return m_identifier;
+        }
+
+        [[nodiscard]] bool watching() const noexcept
+        {
+            return m_mode == Mode::Watch;
+        }
+
+        [[nodiscard]] Host connect(const std::string& address, std::chrono::milliseconds timeout, RosterLib::Roster& roster) const;
+
+    private:
+        std::string m_identifier;
+        Mode m_mode{Mode::Act};
+    };
+
+    //! One host's non-blocking writes and keepalives, including those between world ticks.
+    class Wire {
+    public:
+        explicit Wire(const LnkClientVTable& link) noexcept :
+            m_link(link)
+        {
+        }
+
+        //! Sends as much as the connection will accept and remembers any remainder.
+        void flush(LnkClient* connection);
+
+        //! Retries pending writes and answers PINGs until a world message arrives or the wire is quiet.
+        [[nodiscard]] bool poll(LnkClient* connection, LnkMessageView& view);
+
+    private:
+        const LnkClientVTable& m_link;
+        bool m_flush_pending{false};
+    };
 
     class Host {
     public:
@@ -53,7 +102,7 @@ namespace WorldHostLib
             \param roster The Program's creatures, already rezzed on the Program side. Borrowed;
                    must outlive the host, which tells it the world and reads its intents.
         */
-        Host(const std::string& address, std::chrono::milliseconds handshake_timeout, RosterLib::Roster& roster);
+        Host(const std::string& address, std::chrono::milliseconds handshake_timeout, RosterLib::Roster& roster, Mode mode = Mode::Act);
         ~Host();
 
         Host(const Host&) = delete;
@@ -70,7 +119,8 @@ namespace WorldHostLib
         [[nodiscard]] bool poll();
 
         /*!
-            Sends every creature's staged intent, the previous intent piggybacked, and flushes.
+            In Watch mode the host sends no ACTIONS, even for a Program that supplied them.
+            In Act mode it sends every staged intent, the previous intent piggybacked, and flushes.
             Call after `RosterLib::Roster::tick`. Drains the wire first, so the intent is tagged
             for the tick the world will step next even when the world told another tick while the
             Program was thinking; a tick made whole by that drain is handed over by the next poll().
@@ -146,6 +196,8 @@ namespace WorldHostLib
         LnkClient* m_connection{nullptr};
         LnkWelcome m_welcome{};
         RosterLib::Roster& m_roster;
+        Mode m_mode;
+        Wire m_wire{m_library.vtable()};
         //! Keep tick N and N-1 separate, even when the host sends for N more than once.
         uint64_t m_sent_tick{0u};
         std::vector<TglActions> m_sent;

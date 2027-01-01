@@ -49,7 +49,7 @@ Everything else — maths, windowing, logging, signals, the test harness, the BV
           │ senses out, actions in — no engine access
           ▼
 ┌──────────────────────────────────────────────────────────────────────┐
-│  Program (DLL / SO) — separate repository, loose coupling            │
+│  Program (DLL / SO) — shared library, loose coupling                 │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -231,7 +231,7 @@ StringWiggler, whose ARCHITECTURE carries the same two sections for the same rea
 
 | Thread | Started by | Owns | Talks through | Stops when |
 |---|---|---|---|---|
-| **Event** (the process's main thread) | the OS | the window, the cursor, the message pump; in `--program` mode the whole host loop | `RenderChannel` (a `Signal`) to the render thread; the mixer's lock to the audio thread | the window closes, `--ticks` runs out, or a fatal error |
+| **Event** (the process's main thread) | the OS | the window, the cursor, the message pump; in `--program` and `--watch` the whole host loop | `RenderChannel` (a `Signal`) to the render thread; the mixer's lock to the audio thread | the window closes, `--ticks` runs out, or a fatal error |
 | **Render** | `main` in `--window`/`--debug`/`--replay`, one `std::thread` | everything Vulkan: device, swapchain, world, tracers, post-process; the world rebuild under `world_mutex` | reads the `RenderChannel`; publishes the camera to the mixer | `RenderThreadGuard` sends `Stop` and joins - on every exit path, error paths included |
 | **Audio output** | `AudioLib::Output` (WASAPI on Windows, a silent drain elsewhere), one `std::thread` | the endpoint; nothing else | pulls from the mixer under its lock, event-driven | `~Output` sets `stopping` and joins |
 | **Logger** | `LoggingLib::Logger`, one `std::jthread` | the sink | the log `Signal` | the stop token, joined in `~Logger` |
@@ -245,9 +245,9 @@ Three rules the table enforces:
 - **The world rebuild is the one place two threads meet on Vulkan objects**, and it happens
   under `world_mutex` with the device idle: a REZ or DEREZ replaces the `World` and its tracers
   whole, never edits them in place.
-- **The tick never waits for a window.** In `--program` mode there is no render thread at all;
-  the host loop polls the wire, ticks the Program, and sends - a Program that thinks slowly delays
-  its own intent (`Host::act` tags for the tick the world will step next), never the world.
+- **The tick never waits for a window.** In `--program` and `--watch` the main thread polls
+  the wire and calls the Program. Neither starts a render thread. Only `--program` sends
+  intents. A slow Program delays its own request while the world keeps stepping.
 
 **Shutdown, in order**, which is reverse construction and always join-before-destroy:
 
@@ -256,7 +256,7 @@ Three rules the table enforces:
    send `Stop`, join the render thread, whose `DeviceIdleGuard` has waited the device idle on
    its way out. Inside a catch-all, because it runs on every path.
 3. Where the ears were opened, `~Output` stops and joins the audio thread; `~Mixer` follows.
-4. In `--program` mode, `~Host` closes the wire - BYE first, then the farewell drain, so a leave
+4. In `--program` and `--watch`, `~Host` closes the wire - BYE first, then the farewell drain, so a leave
    is a leave - because the host dialled after the device's objects were built.
 5. The Vulkan objects are destroyed in reverse order by `vk::raii`, then the window.
 6. In the window modes, `~Client` closes the wire the same way: it dialled before any window or
@@ -983,15 +983,16 @@ and no diffuse tail to consume it — which is precisely how the first pair came
 The contract shipped and is documented normatively in [PROGRAM_INTERFACE.md](PROGRAM_INTERFACE.md);
 the diagram below is the shape it took.
 
-A Program is a shared library — DLL on Windows, SO on Linux — living in its **own repository** in the same
-organisation. The renderer knows nothing about what is inside it.
+A Program is a shared library — DLL on Windows, SO on Linux — usually kept in its own repository.
+The [teaching example](WATCHING.md) lives here. Either kind loads the same way. An acting
+host sends intents to Master Control. A watching host sends none.
 
 The coupling is deliberately one-directional and narrow:
 
 ```text
 ┌────────────────────────────┐        ┌────────────────────────────┐
 │  TronGrid Lite             │        │  Program (DLL / SO)        │
-│                            │        │  separate repository       │
+│                            │        │  shared library            │
 │  traces sensor targets ────────────►│  reads senses              │
 │                            │ senses │                            │
 │  reads actions ◄────────────────────│  writes actions            │

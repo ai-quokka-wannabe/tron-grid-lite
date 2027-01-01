@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A Program can watch through a passive body.** `--watch <name>` gives a learner the
+  same sight and hearing in one call per delivered world tick. It answers keepalives and
+  sends no `ACTIONS`, even if the Program fills them. The [example](docs/WATCHING.md)
+  reads the first eye and ear together and reports the pair on leaving.
+
 - **Ruled: the organs bump.** The owner accepted every recommendation of `docs/ORGANS.md` on 2026-11-04, amending
   one: the world's floor under a declared organ's noise is the finest figure measured in any animal for that kind
   itself (0.01 K for heat), not a tenth of it, since the tenth was an invented factor. Documentation only; the bump
