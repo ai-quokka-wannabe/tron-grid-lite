@@ -14,6 +14,7 @@
 */
 
 #include "../geometry.hpp"
+#include "../world_definition.hpp"
 #include <testing/testing.hpp>
 #include <cmath>
 #include <cstddef>
@@ -77,6 +78,55 @@ TEST_CASE(zero_amplitude_gives_a_flat_floor)
         TEST_CHECK(std::abs(gridSurfaceHeight(x, z, config) - 3.5f) < EPSILON);
         TEST_CHECK(std::abs(gridMeshHeight(x, z, config) - 3.5f) < EPSILON);
     }
+}
+
+TEST_CASE(the_last_float_before_a_riser_still_belongs_to_the_nearer_cell)
+{
+    for (const uint32_t cells : {64u, 63u}) {
+        GridFloorConfig config{sceneConfig()};
+        config.cells = cells;
+        const std::vector<GridWall> walls{gridRiserWalls(config)};
+        TEST_CHECK(!walls.empty());
+        for (const GridWall& wall : walls) {
+            const MathLib::Vec3 centre{wall.origin + (wall.edge_u * 0.5f)};
+            const bool across_x{wall.edge_u.x == 0.0f};
+            const float edge{across_x ? centre.x : centre.z};
+            const auto height = [&](const float coordinate) {
+                return across_x ? gridMeshHeight(coordinate, centre.z, config) : gridMeshHeight(centre.x, coordinate, config);
+            };
+            const float before{edge - (0.5f * config.cell_size)};
+            const float after{edge + (0.5f * config.cell_size)};
+            TEST_CHECK(height(before) != height(after));
+            TEST_CHECK_EQUAL(height(std::nextafter(edge, before)), height(before));
+            TEST_CHECK_EQUAL(height(edge), height(after));
+            TEST_CHECK_EQUAL(height(std::nextafter(edge, after)), height(after));
+        }
+    }
+}
+
+TEST_CASE(cell_indices_follow_the_drawn_edges_even_when_a_cell_is_a_tenth_of_a_metre)
+{
+    GridFloorConfig config{sceneConfig()};
+    config.cell_size = 0.1f;
+    const Mesh floor{generateGridFloor(config)};
+    for (uint32_t x{1u}; x < config.cells; ++x) {
+        const float edge{floor.vertices[floor.indices[6u * x]].position[0]};
+        TEST_CHECK_EQUAL(gridCellIndex(std::nextafter(edge, edge - 1.0f), config), x - 1u);
+        TEST_CHECK_EQUAL(gridCellIndex(edge, config), x);
+    }
+}
+
+TEST_CASE(a_box_whose_footprint_stops_just_short_of_a_step_stays_on_its_terrace)
+{
+    const GridFloorConfig config{sceneConfig()};
+    constexpr float X{3.5499997f};
+    constexpr float Z{-33.0f};
+    constexpr MathLib::Vec3 HALF_EXTENTS{0.45f, 1.0f, 0.45f};
+    TEST_CHECK((X + HALF_EXTENTS.x) < 4.0f);
+    const float ground{gridMeshHeight(X, Z, config)};
+    TEST_CHECK(ground > gridMeshHeight(4.0f, Z, config));
+    const MathLib::Vec3 centre{plantOnFloor(X, Z, HALF_EXTENTS, config)};
+    TEST_CHECK_CLOSE(centre.y - HALF_EXTENTS.y, ground, EPSILON);
 }
 
 TEST_CASE(mesh_height_agrees_with_the_analytic_surface_at_cell_centres)

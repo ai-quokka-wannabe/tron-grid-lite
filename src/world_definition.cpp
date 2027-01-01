@@ -22,6 +22,45 @@
 #include <cstdint>
 #include <vector>
 
+MathLib::Vec3 plantOnFloor(const float world_x, const float world_z, const MathLib::Vec3& half_extents, const GridFloorConfig& floor_config)
+{
+    /*
+        The ground under a box is not one height: a terrace step can run straight through its
+        footprint, and the wider the box the likelier that is. Sitting the base on the LOWEST
+        point of the footprint buries part of the box rather than leaving the rest of it
+        hovering — something set into the ground reads as deliberate, whereas something floating
+        above it reads as broken.
+
+        The samples ask `gridMeshHeight` rather than `gridSurfaceHeight`, because the box has to
+        stand on the floor as drawn rather than on the function it was drawn from. The drawn
+        floor is piecewise constant per cell, so the lowest point over a rectangle is the lowest
+        cell the rectangle overlaps — one sample anywhere inside each overlapped cell covers it,
+        and the cell's own midline through the footprint is a point that is always inside both.
+    */
+    const float min_x{world_x - half_extents.x};
+    const float max_x{world_x + half_extents.x};
+    const float min_z{world_z - half_extents.z};
+    const float max_z{world_z + half_extents.z};
+
+    const float half_size{(static_cast<float>(floor_config.cells) * floor_config.cell_size) * 0.5f};
+    const auto cellIndexOf = [&](float world_coordinate) {
+        return gridCellIndex(world_coordinate, floor_config);
+    };
+    const auto cellMidline = [&](uint32_t cell_index) {
+        return ((static_cast<float>(cell_index) + 0.5f) * floor_config.cell_size) - half_size;
+    };
+
+    float ground{gridMeshHeight(world_x, world_z, floor_config)};
+
+    for (uint32_t cell_x{cellIndexOf(min_x)}; cell_x <= cellIndexOf(max_x); ++cell_x) {
+        for (uint32_t cell_z{cellIndexOf(min_z)}; cell_z <= cellIndexOf(max_z); ++cell_z) {
+            ground = std::min(ground, gridMeshHeight(cellMidline(cell_x), cellMidline(cell_z), floor_config));
+        }
+    }
+
+    return MathLib::Vec3{world_x, ground + half_extents.y, world_z};
+}
+
 namespace
 {
 
@@ -52,54 +91,6 @@ namespace
 
             out.push_back(BvhLib::Triangle{.v0 = v0, .material = material, .edge1 = v1 - v0, .padding0 = 0u, .edge2 = v2 - v0, .padding1 = 0u});
         }
-    }
-
-    /*!
-        Plants a box on the floor: returns the centre that puts its base on the ground beneath it.
-
-        Everything standing in the Grid goes through this. The floor is terraced rather than flat,
-        so a fixed height would leave objects buried in a terrace or hovering over a hollow, and the
-        error is worst exactly where the relief is most interesting.
-    */
-    [[nodiscard]] MathLib::Vec3 plantOnFloor(const float world_x, const float world_z, const MathLib::Vec3& half_extents, const GridFloorConfig& floor_config)
-    {
-        /*
-            The ground under a box is not one height: a terrace step can run straight through its
-            footprint, and the wider the box the likelier that is. Sitting the base on the LOWEST
-            point of the footprint buries part of the box rather than leaving the rest of it
-            hovering — something set into the ground reads as deliberate, whereas something floating
-            above it reads as broken.
-
-            The samples ask `gridMeshHeight` rather than `gridSurfaceHeight`, because the box has to
-            stand on the floor as drawn rather than on the function it was drawn from. The drawn
-            floor is piecewise constant per cell, so the lowest point over a rectangle is the lowest
-            cell the rectangle overlaps — one sample anywhere inside each overlapped cell covers it,
-            and the cell's own midline through the footprint is a point that is always inside both.
-        */
-        const float min_x{world_x - half_extents.x};
-        const float max_x{world_x + half_extents.x};
-        const float min_z{world_z - half_extents.z};
-        const float max_z{world_z + half_extents.z};
-
-        const float half_size{(static_cast<float>(floor_config.cells) * floor_config.cell_size) * 0.5f};
-        const auto cellIndexOf = [&](float world_coordinate) {
-            const float cells{static_cast<float>(floor_config.cells)};
-            const float grid{std::clamp((world_coordinate + half_size) / floor_config.cell_size, 0.0f, cells)};
-            return std::min(static_cast<uint32_t>(grid), floor_config.cells - 1u);
-        };
-        const auto cellMidline = [&](uint32_t cell_index) {
-            return ((static_cast<float>(cell_index) + 0.5f) * floor_config.cell_size) - half_size;
-        };
-
-        float ground{gridMeshHeight(world_x, world_z, floor_config)};
-
-        for (uint32_t cell_x{cellIndexOf(min_x)}; cell_x <= cellIndexOf(max_x); ++cell_x) {
-            for (uint32_t cell_z{cellIndexOf(min_z)}; cell_z <= cellIndexOf(max_z); ++cell_z) {
-                ground = std::min(ground, gridMeshHeight(cellMidline(cell_x), cellMidline(cell_z), floor_config));
-            }
-        }
-
-        return MathLib::Vec3{world_x, ground + half_extents.y, world_z};
     }
 
     /*!
