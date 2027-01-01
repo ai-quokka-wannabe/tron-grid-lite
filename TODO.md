@@ -386,10 +386,10 @@ the answer should be as few as a constructor genuinely needs.
 
 Constructor failures can keep their exceptions. The other cases need different answers:
 
-- **Programmer errors** — `PostProcess::resize` still receives an independent frame count
-  and list of views. Both should come from the tracer.
 - **Environment failures** — `findMemoryType` still throws outside constructors.
 
+- [x] **Post-processing.** The tracer supplies its own size and all the views for it. The
+      post-process stage sizes its pool and image sets from those views.
 - [x] **The acoustic pass.** One list of ears now sizes both buffers, the dispatch and its
       readback. The constructor checks the budget before allocating them.
 - [x] **Frame files.** Recording checks creation of the output directory and each frame,
@@ -400,7 +400,7 @@ Constructor failures can keep their exceptions. The other cases need different a
 - [x] **Argument validation.** The parser checks positive dimensions and frame counts and leaves room
       for the ten warm-up frames in a benchmark. The upper bound on image dimensions comes from the
       selected device, so it is checked as soon as the device is known, before building the scene.
-- [ ] Convert the remaining programmer and environment errors by group.
+- [ ] Give memory type selection a return channel for a missing memory type.
 - [x] Convert the fifteen `std::abort` sites in `device.cpp`, `instance.cpp`, `swapchain.cpp` and the
       three window backends — done 2026-08-04: each is a `std::runtime_error` now
 

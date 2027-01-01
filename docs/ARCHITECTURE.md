@@ -333,10 +333,10 @@ is the standard this repository holds itself to elsewhere.
 **A type that owns `Tracer` and `PostProcess` together.** `PostProcess` stores non-owning image views
 that `Tracer` owns and reallocates, holds no pointer back to `Tracer`, and cannot be notified. A
 `Tracer::resize` without its matching `PostProcess::resize` leaves stale views in live descriptor
-sets, and nothing in the program can detect it. The pairing is hand-written at four separate sites,
-one of them behind a condition, and a free helper taking both by reference would only be a second
-convention, because a caller can still reach `tracer.resize()` alone. A type that owns both and makes
-the dangerous accessor unreachable is a mechanism.
+sets, and nothing in the program can detect it. Recording and benchmarking each pair the two calls
+by hand. So does the window when it opens, when the swapchain is rebuilt and when a change to a
+guest's shape calls for a replacement tracer. A free helper taking both by reference would still
+leave a caller free to call `tracer.resize()` alone. A type that owns both could keep that call private.
 
 **A submitter owning one command pool, N buffers and N fences.** Four sites hand-write the same
 pool-plus-buffer-plus-fence-plus-timeout-loop sequence. One trap makes this worth stating rather

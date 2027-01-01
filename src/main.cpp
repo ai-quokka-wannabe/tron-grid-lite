@@ -362,7 +362,7 @@ int recordCinematic(const Device& device, Tracer& tracer, PostProcess& post_proc
 {
     const vk::Extent2D extent{width, height};
     tracer.resize(extent);
-    post_process.resize(extent, tracer.outputViews());
+    post_process.resize(tracer);
 
     std::error_code directory_error;
     std::filesystem::create_directories(output_directory, directory_error);
@@ -487,7 +487,7 @@ int benchmark(const Device& device, Tracer& tracer, PostProcess& post_process, L
 {
     const vk::Extent2D extent{width, height};
     tracer.resize(extent);
-    post_process.resize(extent, tracer.outputViews());
+    post_process.resize(tracer);
 
     // One slot, because this loop waits for each frame before recording the next. The profiler's
     // ping-pong exists for frames in flight, and there are none here.
@@ -1245,7 +1245,7 @@ void runRenderLoop(const Device& device, Swapchain& swapchain, std::unique_ptr<c
             }
 
             tracer->resize(swapchain.extent());
-            post_process.resize(swapchain.extent(), tracer->outputViews());
+            post_process.resize(*tracer);
             needs_recreate = false;
 
             /*
@@ -1317,7 +1317,7 @@ void runRenderLoop(const Device& device, Swapchain& swapchain, std::unique_ptr<c
                     world = std::make_unique<const World>(device, upload.flat, logger);
                     tracer = std::make_unique<Tracer>(device, *world, upload.materials, MAX_FRAMES_IN_FLIGHT, trace_shader, logger, upload.instance_capacity);
                     tracer->resize(swapchain.extent());
-                    post_process.resize(swapchain.extent(), tracer->outputViews());
+                    post_process.resize(*tracer);
                     has_presented = false;
                 }
             }
@@ -1831,12 +1831,12 @@ int main(int argc, char** argv)
         const std::string trace_shader{(shader_directory / "trace.spv").string()};
         std::unique_ptr<Tracer> tracer{std::make_unique<Tracer>(device, *world, world_stage != nullptr ? world_stage->materials() : makeMaterials(), MAX_FRAMES_IN_FLIGHT,
             trace_shader, logger, world_stage != nullptr ? world_stage->instanceCapacity() : 0u)};
-        PostProcess post_process{device, MAX_FRAMES_IN_FLIGHT, (shader_directory / "bloom.spv").string(), (shader_directory / "postprocess.spv").string(), logger};
+        PostProcess post_process{device, (shader_directory / "bloom.spv").string(), (shader_directory / "postprocess.spv").string(), logger};
 
         // Sized to the window only when there is one. `--record` and `--benchmark` size themselves.
         if (any_window) {
             tracer->resize(swapchain->extent());
-            post_process.resize(swapchain->extent(), tracer->outputViews());
+            post_process.resize(*tracer);
         }
 
         if (benchmarking) {

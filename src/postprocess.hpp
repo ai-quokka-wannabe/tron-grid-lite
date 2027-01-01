@@ -27,7 +27,8 @@
 #include <string>
 #include <vector>
 
-class Device; // forward declaration
+class Device;
+class Tracer;
 
 /*!
     Everything that happens to the traced image before the User sees it.
@@ -52,13 +53,11 @@ public:
         Builds the pipelines and descriptor machinery. Call resize() before the first record().
 
         \param device Logical device.
-        \param frames_in_flight Number of independent image sets to allocate.
-        \param bloom_shader_path Compiled `bloom_downsample.spv`.
+        \param bloom_shader_path Compiled `bloom.spv`.
         \param postprocess_shader_path Compiled `postprocess.spv`.
         \param logger Logger for the allocation summary.
     */
-    PostProcess(const Device& device, uint32_t frames_in_flight, const std::string& bloom_shader_path, const std::string& postprocess_shader_path,
-        LoggingLib::Logger& logger);
+    PostProcess(const Device& device, const std::string& bloom_shader_path, const std::string& postprocess_shader_path, LoggingLib::Logger& logger);
 
     // Non-copyable, non-movable: it owns Vulkan objects and is referenced by the frame loop.
     PostProcess(const PostProcess&) = delete;
@@ -72,10 +71,9 @@ public:
         The caller must have waited for the device to be idle, because the sets being rewritten may
         still be referenced by work in flight.
 
-        \param extent Size of the final picture.
-        \param hdr_views One HDR view per frame in flight, owned by the tracer and read here.
+        \param tracer The resized tracer, which supplies the extent and one HDR view per frame.
     */
-    void resize(vk::Extent2D extent, const std::vector<vk::ImageView>& hdr_views);
+    void resize(const Tracer& tracer);
 
     /*!
         Records the bloom chain and the tone mapping pass.
