@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <array>
 #include <stdexcept>
+#include <utility>
 
 // The ABI's caps and the wire's are one number each, held together here, where the Grid speaks both.
 static_assert(TGL_SEGMENTS_MAX == LNK_SEGMENTS_MAX, "TGL_SEGMENTS_MAX and LNK_SEGMENTS_MAX drifted apart");
@@ -52,10 +53,10 @@ namespace WorldHostLib
 
         m_told_tick = m_welcome.current_tick;
         m_telling_tick = m_welcome.current_tick;
-        m_previous.assign(m_roster.creatures().size(), TglActions{});
-        m_felt.assign(m_roster.creatures().size(), false);
-
         try {
+            m_sent.resize(m_roster.creatures().size());
+            m_previous.resize(m_roster.creatures().size());
+            m_progress.assign(m_roster.creatures().size(), Progress::Missing);
             rezAll();
         } catch (...) {
             // The handshake succeeded, so the connection is real and owed its close before the
@@ -231,25 +232,14 @@ namespace WorldHostLib
                 body.vertices.assign(told.vertices, told.vertices + told.rez.vertex_count);
                 body.triangles.assign(told.triangles, told.triangles + told.rez.triangle_count);
                 body.materials.assign(told.materials, told.materials + told.rez.material_count);
-                const std::unordered_map<std::uint32_t, WorldClientLib::Body>::const_iterator previous{m_guest_bodies.find(told.rez.creature_id)};
-                const bool shape_changes{!body.empty() || ((previous != m_guest_bodies.end()) && !previous->second.empty())};
-                m_guest_bodies[told.rez.creature_id] = std::move(body);
-                // A shape stands on the stage only once the world has placed it: a body whose
-                // first row is still to come would otherwise stand at the origin for a tick.
-                if (shape_changes && m_placed_guests.contains(told.rez.creature_id)) {
-                    ++m_guest_shapes_generation;
-                }
+                m_departures.erase(told.rez.creature_id);
+                m_pending_bodies[told.rez.creature_id] = std::move(body);
                 break;
             }
             case LNK_MSG_DEREZ:
-                if (const std::unordered_map<std::uint32_t, WorldClientLib::Body>::const_iterator body{m_guest_bodies.find(view.as.derez.creature_id)};
-                    body != m_guest_bodies.end()) {
-                    if (!body->second.empty() && m_placed_guests.contains(view.as.derez.creature_id)) {
-                        ++m_guest_shapes_generation;
-                    }
-                    m_guest_bodies.erase(body);
+                if ((view.as.derez.tick >= m_telling_tick) && (!isOwn(view.as.derez.creature_id))) {
+                    m_departures[view.as.derez.creature_id] = view.as.derez.tick;
                 }
-                m_placed_guests.erase(view.as.derez.creature_id);
                 break;
             case LNK_MSG_BYE:
                 throw WorldClientLib::WorldEnded{};
@@ -318,12 +308,13 @@ namespace WorldHostLib
     void Host::tell(const LnkTickStateView& view)
     {
         const std::uint64_t tick{view.header.tick};
-        if (tick <= m_telling_tick) {
+        if ((tick < m_telling_tick) || (m_received_rows && (tick == m_telling_tick))) {
             return; // Never rewind: a stale telling is ignored, per the latest-wins rule.
         }
+        m_received_rows = true; // WELCOME may name the very first snapshot.
         m_telling_tick = tick;
         m_ready = false; // A newer telling has begun: whatever was whole is no longer the latest.
-        std::fill(m_felt.begin(), m_felt.end(), false);
+        std::ranges::fill(m_progress, Progress::Missing);
         m_guests_being_told.clear();
         m_scratches_being_told.clear();
         m_pews_being_told.clear();
@@ -349,10 +340,15 @@ namespace WorldHostLib
             if (isOwn(state.creature_id)) {
                 for (std::uint32_t index{0u}; index < creatures.size(); ++index) {
                     if (state.creature_id == wireIdentity(index)) {
+                        if (m_progress[index] != Progress::Missing) {
+                            throw std::runtime_error{
+                                "Master Control sent two rows for creature " + std::to_string(state.creature_id) + " at tick " + std::to_string(tick)};
+                        }
                         // The voice too: what the world sounded, clamped by its law, so the
                         // own ears hear the same call every other ear hears.
                         m_roster.tellPose(index, pose, MathLib::Vec3{state.velocity[0], state.velocity[1], state.velocity[2]}, state.vocalisation);
                         m_roster.tellTrail(index, trail);
+                        m_progress[index] = Progress::Placed;
                     }
                 }
             } else {
@@ -369,7 +365,7 @@ namespace WorldHostLib
     void Host::feel(const LnkProprioceptionView& view)
     {
         const LnkProprioception& letter{view.proprioception};
-        if (letter.tick != m_telling_tick) {
+        if ((letter.tick != m_telling_tick) || (!isOwn(letter.creature_id))) {
             return; // A letter for another tick than the one being told: never applied out of turn.
         }
 
@@ -377,6 +373,12 @@ namespace WorldHostLib
         for (std::uint32_t index{0u}; index < creatures.size(); ++index) {
             if (letter.creature_id != wireIdentity(index)) {
                 continue;
+            }
+            if (m_progress[index] != Progress::Placed) {
+                return; // A missing row or a second letter cannot make a new tick.
+            }
+            if (letter.contact_count > creatures[index].body.max_contact_count) {
+                throw std::runtime_error{"Master Control sent more contacts than creature " + std::to_string(index) + " can feel."};
             }
             // Body frame on the wire, body frame in the ABI: one shape, copied.
             std::vector<TglContact> contacts;
@@ -400,26 +402,46 @@ namespace WorldHostLib
             m_roster.tellFeel(index, letter.grounded != 0u, MathLib::Vec3{letter.specific_force[0], letter.specific_force[1], letter.specific_force[2]},
                 MathLib::Vec3{letter.angular_velocity[0], letter.angular_velocity[1], letter.angular_velocity[2]}, joint_angles, joint_torques, std::move(contacts),
                 letter.intake, odour);
-            m_felt[index] = true;
+            m_progress[index] = Progress::Felt;
         }
 
-        if (std::all_of(m_felt.begin(), m_felt.end(), [](const bool felt) {
-                return felt;
+        if (std::ranges::all_of(m_progress, [](const Progress progress) {
+                return progress == Progress::Felt;
             })) {
             m_told_tick = m_telling_tick;
+            m_roster.tellTick(m_told_tick);
             m_guests = m_guests_being_told;
             m_scratches = m_scratches_being_told;
             m_foods = m_foods_being_told;
             m_pews = m_pews_being_told;
-            // A guest the world has now placed for the first time may take the stage.
+            // The drain may already have read the departure after a call. Publish changes
+            // only with a whole telling so the call still has its body when the ear hears it.
+            for (auto& [id, body] : m_pending_bodies) {
+                m_guest_bodies[id] = std::move(body);
+            }
+            std::unordered_set<std::uint32_t> placed;
+            bool replaced{false};
             for (const Stage::GuestTelling& guest : m_guests) {
-                if (m_placed_guests.insert(guest.creature_id).second) {
-                    const std::unordered_map<std::uint32_t, WorldClientLib::Body>::const_iterator body{m_guest_bodies.find(guest.creature_id)};
-                    if ((body != m_guest_bodies.end()) && !body->second.empty()) {
-                        ++m_guest_shapes_generation;
-                    }
+                const std::unordered_map<std::uint32_t, WorldClientLib::Body>::const_iterator body{m_guest_bodies.find(guest.creature_id)};
+                if ((body != m_guest_bodies.end()) && (!body->second.empty())) {
+                    placed.insert(guest.creature_id);
+                    replaced = replaced || m_pending_bodies.contains(guest.creature_id);
                 }
             }
+            // The snapshot still needs the shape even when a departure for the same tick
+            // arrived before the last letter. Retire it when a later snapshot omits the guest.
+            std::erase_if(m_departures, [this, &placed](const std::pair<const std::uint32_t, std::uint64_t>& departure) {
+                if ((departure.second > m_told_tick) || placed.contains(departure.first)) {
+                    return false;
+                }
+                m_guest_bodies.erase(departure.first);
+                return true;
+            });
+            if (replaced || (placed != m_placed_guests)) {
+                ++m_guest_shapes_generation;
+            }
+            m_placed_guests = std::move(placed);
+            m_pending_bodies.clear();
             m_ready = true;
         }
     }
@@ -431,13 +453,24 @@ namespace WorldHostLib
         // has already stepped, which Master Control would refuse as stale, on the record.
         drain();
 
+        // A second send for the same tick replaces that tick's ask. After a gap there was
+        // no intent for the previous tick, so the wire requires zeroes in the resend.
+        const std::uint64_t next_tick{m_telling_tick + 1u};
+        if (m_sent_tick != next_tick) {
+            if (m_sent_tick == m_telling_tick) {
+                m_previous.swap(m_sent);
+            } else {
+                std::ranges::fill(m_previous, TglActions{});
+            }
+            m_sent_tick = next_tick;
+        }
         const std::vector<RosterLib::Creature>& creatures{m_roster.creatures()};
         for (std::uint32_t index{0u}; index < creatures.size(); ++index) {
             const TglActions& staged{creatures[index].staged};
             const TglActions& previous{m_previous[index]};
             // The tick the world will step next: after the newest telling, whole or not - rows
             // for N+1 already here mean N+1 is stepped, and an intent for it would be stale.
-            const LnkActions actions{.tick = m_telling_tick + 1u,
+            const LnkActions actions{.tick = next_tick,
                 .creature_id = wireIdentity(index),
                 .desired_forward_speed = staged.desired_forward_speed,
                 .desired_turn_rate = staged.desired_turn_rate,
@@ -457,7 +490,7 @@ namespace WorldHostLib
             if (status != LNK_OK) {
                 throw std::runtime_error{"Link refused to stage ACTIONS for creature " + std::to_string(index) + ": " + WorldClientLib::statusName(status)};
             }
-            m_previous[index] = staged;
+            m_sent[index] = staged;
         }
 
         std::uint8_t everything_left{0u};

@@ -147,6 +147,9 @@ static void programTick(TglProgram* program, const TglSenses* senses, TglActions
     actions->vocalisation_strength = -5.0f;
     actions->joint_targets[0] = 1.0f;
     actions->joint_targets[TGL_SEGMENTS_MAX - 2u] = nanf("");
+#elif defined(TGL_DRIVER_TICK_SPEED)
+    /* An exact fraction so the server can tell which tick the Program received. */
+    actions->desired_forward_speed = (float)senses->tick / 256.0f;
 #elif defined(TGL_DRIVER_TURNING)
     /* Walks and turns at once, which is what exercises the arc: a body doing both traces a circle,
        and the physics step owes it the exact one. Half speed, an eighth of a turn per second. */

@@ -1340,6 +1340,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Keep each hosted tick whole.** A Program now sees the world's tick number, even after a
+  gap. Each own row takes one matching letter within its contact budget. Guest shapes stay
+  with the sounds they made, and a resend carries only the preceding tick's intent.
+
 - **Keep a point just short of a step on its own terrace.** Adding half the floor width
   in single precision could round it across the riser. Height queries and pillar footprints
   now count whole cells from the centre, as Master Control does.
