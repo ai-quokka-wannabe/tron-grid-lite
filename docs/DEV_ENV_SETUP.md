@@ -289,8 +289,9 @@ The workflows are in `.github/workflows/`; `ci_pr.yml` is the one to read when a
 ## The Programs Directory
 
 The Grid loads creatures from `programs/` beside its executable. Installation creates
-the empty directory. When running from the build tree, create it yourself. The test
-drivers live beside `tgl_test_program` in the test build. Follow
+the empty directory. A normal build puts the [watcher example](WATCHING.md) in
+the build tree's `programs/` directory. The test drivers live beside `tgl_test_program`
+in the test build. Follow
 [RUNNING_THE_GRID.md](RUNNING_THE_GRID.md) to deploy the worm and its libraries, then
 use `TronGridLite --list-programs` to check what the Grid can load.
 

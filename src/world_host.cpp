@@ -14,6 +14,7 @@
 */
 
 #include "world_host.hpp"
+#include "program_library.hpp"
 #include "world_client.hpp"
 #include <algorithm>
 #include <array>
@@ -28,9 +29,27 @@ static_assert(TGL_ODOUR_RECEPTORS == LNK_ODOUR_RECEPTORS, "TGL_ODOUR_RECEPTORS a
 namespace WorldHostLib
 {
 
-    Host::Host(const std::string& address, const std::chrono::milliseconds handshake_timeout, RosterLib::Roster& roster) :
+    void ProgramChoice::select(const std::string_view option, const std::string& identifier)
+    {
+        if (!m_identifier.empty()) {
+            throw std::runtime_error{"Choose one Program with either --program or --watch."};
+        }
+        if (!ProgramLib::identifierIsWellFormed(identifier)) {
+            throw std::runtime_error{std::string{option} + " needs a valid Program name."};
+        }
+        m_identifier = identifier;
+        m_mode = (option == "--watch") ? Mode::Watch : Mode::Act;
+    }
+
+    Host ProgramChoice::connect(const std::string& address, const std::chrono::milliseconds timeout, RosterLib::Roster& roster) const
+    {
+        return Host{address, timeout, roster, m_mode};
+    }
+
+    Host::Host(const std::string& address, const std::chrono::milliseconds handshake_timeout, RosterLib::Roster& roster, const Mode mode) :
         m_library(LinkLib::Library::besideExecutable()),
-        m_roster(roster)
+        m_roster(roster),
+        m_mode(mode)
     {
         LnkStatus status{LNK_PANIC};
         std::array<char, 256> detail{};
@@ -156,11 +175,17 @@ namespace WorldHostLib
             }
         }
 
+        m_wire.flush(m_connection);
+    }
+
+    void Wire::flush(LnkClient* const connection)
+    {
         std::uint8_t everything_left{0u};
-        const LnkStatus flushed{m_library.vtable().flush(m_connection, &everything_left)};
-        if (flushed != LNK_OK) {
-            throw std::runtime_error{"The rez could not be sent: " + WorldClientLib::statusName(flushed)};
+        const LnkStatus status{m_link.flush(connection, &everything_left)};
+        if (status != LNK_OK) {
+            throw std::runtime_error{"Link could not send to Master Control: " + WorldClientLib::statusName(status)};
         }
+        m_flush_pending = everything_left == 0u;
     }
 
     namespace
@@ -192,15 +217,17 @@ namespace WorldHostLib
         return ready;
     }
 
-    void Host::drain()
+    bool Wire::poll(LnkClient* const connection, LnkMessageView& view)
     {
-        std::uint8_t pong_flush_remainder{0u};
+        // A watcher has no stream of ACTIONS to carry the rest of a partial REZ or PONG.
+        if (m_flush_pending) {
+            flush(connection);
+        }
 
         for (;;) {
-            LnkMessageView view{};
-            const LnkStatus status{m_library.vtable().poll(m_connection, &view)};
+            const LnkStatus status{m_link.poll(connection, &view)};
             if (status == LNK_NOTHING_YET) {
-                break;
+                return false;
             }
             if (status == LNK_PEER_CLOSED) {
                 throw std::runtime_error{"Master Control is gone: the connection closed."};
@@ -209,16 +236,26 @@ namespace WorldHostLib
                 throw std::runtime_error{"The wire to Master Control failed: " + WorldClientLib::statusName(status)};
             }
 
+            if (view.type != LNK_MSG_PING) {
+                return true;
+            }
+            if (const LnkStatus pong{m_link.send_pong(connection, view.as.ping.nonce)}; pong != LNK_OK) {
+                throw std::runtime_error{"Link refused to stage a PONG: " + WorldClientLib::statusName(pong)};
+            }
+            flush(connection);
+        }
+    }
+
+    void Host::drain()
+    {
+        LnkMessageView view{};
+        while (m_wire.poll(m_connection, view)) {
             switch (view.type) {
             case LNK_MSG_TICK_STATE:
                 tell(view.as.tick_state);
                 break;
             case LNK_MSG_PROPRIOCEPTION:
                 feel(view.as.proprioception);
-                break;
-            case LNK_MSG_PING:
-                m_library.vtable().send_pong(m_connection, view.as.ping.nonce);
-                m_library.vtable().flush(m_connection, &pong_flush_remainder);
                 break;
             case LNK_MSG_REZ: {
                 // Another creature's body, relayed: kept for the stage, so the hosted senses meet
@@ -448,6 +485,9 @@ namespace WorldHostLib
 
     void Host::act()
     {
+        if (m_mode == Mode::Watch) {
+            return;
+        }
         // The world did not wait for the Program. Whatever it told while the Program thought is read
         // first, so the intent is tagged for the tick the world will step next - never for one it
         // has already stepped, which Master Control would refuse as stale, on the record.
@@ -493,11 +533,7 @@ namespace WorldHostLib
             m_sent[index] = staged;
         }
 
-        std::uint8_t everything_left{0u};
-        const LnkStatus flushed{m_library.vtable().flush(m_connection, &everything_left)};
-        if (flushed != LNK_OK) {
-            throw std::runtime_error{"ACTIONS could not be sent: " + WorldClientLib::statusName(flushed)};
-        }
+        m_wire.flush(m_connection);
     }
 
 } // namespace WorldHostLib

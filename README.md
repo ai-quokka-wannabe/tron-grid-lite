@@ -47,10 +47,10 @@ smell. [docs/RUNNING_THE_GRID.md](docs/RUNNING_THE_GRID.md) stands the same scen
 **It is the stage, not the actor.** TronGrid Lite renders senses and applies actions; it does
 not think. Programs load as shared-library plugins (DLL on Windows, SO on Linux), receive small
 buffers of senses, and return actions — so the Grid stays **completely agnostic about how any
-Program works inside**. No Program internals live here, and none should: Programs are other
-repositories' business, behind a plain C ABI.
+Program works inside**. Programs normally live in their own repositories behind a plain C ABI.
+The [watcher](docs/WATCHING.md) is a small teaching example built here.
 
-One tick of a hosted creature, end to end:
+One tick with an acting host (`--program`). A watcher receives the same senses and sends no `ACTIONS`.
 
 ```mermaid
 flowchart LR
@@ -190,6 +190,9 @@ world ends. With a positive `--ticks N` the host leaves after N calls to the
 Program. World tick numbers can jump between calls when the host falls behind. Watch from
 a second instance with `--window`.
 
+A learner that only watches can run with `--watch <name>`. It receives eyes and ears together
+through a passive body. The host sends no `ACTIONS`. Try [the small C example](docs/WATCHING.md).
+
 **A Program is named, never pathed.** Programs live in `programs/` beside the executable — as many
 as you like — and a name selects one. `--list-programs` reports what is there and which of it the
 Grid would accept:
@@ -233,6 +236,7 @@ and a Program that opens its own panel also needs a display.
 | `--verify-senses` | Does a creature's eye agree with the host's first hit? At one bounce the walk collapses, so the agreement is exact. |
 | `--benchmark` | What does each GPU pass cost? |
 | `[host:port] --program <name> [--ticks N]` | Host that Program's creature in the world at host:port (default localhost at Tron's port). |
+| `[host:port] --watch <name> [--ticks N]` | Give a Program sight and hearing together without sending any actions. |
 | `--replay <disk>` | Clu: play a Disk back into the window at the speed the world ran. No Master Control needed. |
 | `--mute` | The window without its ears: no audio endpoint opened, no pings, no scratches. |
 | `--list-programs` | Which Programs are installed, and which of them would load? Also needs no device. |

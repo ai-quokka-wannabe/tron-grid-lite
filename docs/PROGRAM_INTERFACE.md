@@ -37,9 +37,9 @@ is open, and whoever else is on the Grid, a Program still perceives only through
 senses.
 
 Every creature is driven by a **Program**: a shared library (`.dll` on Windows, `.so` on Linux)
-built from a separate repository in the `ai-quokka-wannabe` organisation. The Grid loads Program
-libraries at runtime, rezzes one Program onto each creature body, and exchanges data with it once
-per tick.
+usually built in its own repository. The [watcher](WATCHING.md) is a teaching example built
+here from `examples/watcher.c`. The Grid loads each library at runtime, rezzes a Program onto
+each creature body and calls it once per delivered tick.
 
 The boundary between the Grid and a Program is deliberately narrow:
 
@@ -165,13 +165,15 @@ below does not cover:
        d. The host reads the eye targets back and fills TglSenses, with the body senses.
        e. For each live creature:
               vtable->program_tick(handle, &senses, &actions)
-       f. The host sends every TglActions up the wire as the intent for the tick the world
-          will step next; Master Control clamps it - the validator is the only path in.
+       f. In --program mode the host sends the bounded intents for the next world step.
+          Master Control validates them. In --watch mode the host sends no ACTIONS.
 7. On creature death or Grid shutdown:
        vtable->program_derez(handle)
 8. vtable->library_shutdown()                        once per loaded library
 9. dlclose / FreeLibrary.
 ```
+
+[A Program that only watches](WATCHING.md) receives the same paired views at step 6e.
 
 Steps 4 and 8 are called exactly once per library, regardless of how many creatures that library
 drives. Steps 5 and 7 pair up strictly: every handle returned by `program_rez` receives exactly one
@@ -495,8 +497,9 @@ incomplete.
 already, which is why the vocalisation action and the hearing sense arrive together rather than in
 two separate breaking changes — see [Actions](#actions).
 
-**And the delivery is built.** A call staged this tick sounds on the next, like every other action,
-and that tick's ear views carry its whole response on top of the hum: every ear on the roster
+**And the delivery is built.** A call that Master Control accepts from an acting host
+sounds on the tick the world applies it. A watcher sends no call. That tick's ear views
+carry the whole response on top of the hum: every ear on the roster
 receives it — the caller's own first and loudest, which is the only readback the voice has or
 needs — with the direct arrival graded by an occlusion probe rather than cut by a single ray (a
 thin post dims a call; it does not silence it; and the grading is occlusion sampling, never
@@ -614,12 +617,14 @@ What gravity is doing, a body feels as an animal does: in `specific_force`, its 
 position and it is over. There is no field for its duration, spectrum or waveform, because there
 is no waveform anywhere on the Grid — what the voice sounds like is a fact about the body,
 authored on the Grid's side as the ears are, and the action says only whether it was used and how
-hard. Setting it every tick produces a train of calls, which is what an echolocating animal does;
-it does not produce a continuous tone, and nothing on the Grid can.
+hard. Calls accepted from an acting host on successive steps produce a train of bursts.
+A watcher cannot cause one.
 
-The Grid **clamps** every field to the body's physical limits and then feeds the result to the
-physics step as intent, not as a teleport. A Program asking for one hundred metres per second gets
-whatever its body can actually manage. Non-finite values (`NaN`, infinities) are treated as zero.
+The Grid replaces non-finite values (`NaN`, infinities) with zero and **clamps** each field
+to the body's limits. With `--program` the host sends that intent to Master Control, which
+checks it again before the physics step. The Grid clears the actions before each call, so
+leaving them alone sends an explicit zero intent. With `--watch` the host sends no `ACTIONS`,
+even when the Program asks to move.
 
 The limits themselves are a property of the body, fixed when the Program is rezzed, and they are not
 negotiable by anything a Program returns. This document promises clamping in every action field and

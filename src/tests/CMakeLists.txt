@@ -105,8 +105,9 @@ lnk_copy_beside(world_client_tests)
 add_executable(world_host_tests world_host_tests.cpp)
 target_link_libraries(world_host_tests PRIVATE grid testing)
 target_compile_definitions(world_host_tests PRIVATE TGL_TEST_PROGRAM_DIR="$<TARGET_FILE_DIR:tgl_test_program>")
-add_dependencies(world_host_tests tgl_test_programs)
-add_test(NAME world_host_tests COMMAND world_host_tests)
+target_compile_definitions(world_host_tests PRIVATE TGL_WATCHER_DIR="$<TARGET_FILE_DIR:tgl_watcher>")
+add_dependencies(world_host_tests tgl_test_programs tgl_watcher)
+add_test(NAME world_host_tests COMMAND ${CMAKE_COMMAND} "-DHOST_TESTS=$<TARGET_FILE:world_host_tests>" -P "${CMAKE_CURRENT_SOURCE_DIR}/watcher_report.cmake")
 lnk_copy_beside(world_host_tests)
 
 # The live view's scene is host arithmetic like the stage's: what the tracer's dynamic instance
@@ -122,4 +123,5 @@ target_link_libraries(audio_tests PRIVATE grid testing)
 add_test(NAME audio_tests COMMAND audio_tests)
 
 # Only the argument parser runs. No Vulkan instance or display is needed.
+add_test(NAME watch_arguments COMMAND ${CMAKE_COMMAND} "-DGRID=$<TARGET_FILE:${PROJECT_NAME}>" -P "${CMAKE_CURRENT_SOURCE_DIR}/watch_arguments.cmake")
 add_test(NAME render_arguments COMMAND ${CMAKE_COMMAND} "-DGRID=$<TARGET_FILE:${PROJECT_NAME}>" -P "${CMAKE_CURRENT_SOURCE_DIR}/render_arguments.cmake")

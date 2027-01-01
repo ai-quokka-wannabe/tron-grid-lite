@@ -236,9 +236,8 @@ namespace RosterLib
         std::array<float, TGL_AMPHIDS * TGL_ODOUR_RECEPTORS> odour{};
 
         //! What the voice is doing this tick: the loudness of the call sounding now, zero for a
-        //! silent body. Applied from the staged intent at the top of the tick so that every ear
-        //! on the roster hears one consistent tick — with no traction condition, because a body
-        //! calls as well in flight as standing. There is no proprioceptive readback for it: the
+        //! silent body. The world's row supplies the voice that every ear hears. A body can
+        //! call in flight as well as standing. There is no proprioceptive readback for it: the
         //! caller hears its own call, which is the readback an animal actually has.
         float vocalisation{0.0f};
 
@@ -246,9 +245,8 @@ namespace RosterLib
             The Program's intent, finite and within the body's limits so Link can carry it.
             Master Control still checks every intent before its physics sees it.
 
-            Staged rather than applied, because the lifecycle promises that an action takes effect
-            on the next tick for every creature alike — applying inside the Program loop would let
-            the first creature's action move the world before the last creature's call.
+            An acting host tags the request for the step after the newest tick it has
+            heard. The world may have advanced during the call. A watcher sends nothing.
         */
         TglActions staged{};
 
@@ -296,7 +294,7 @@ namespace RosterLib
             The world has told every pose and voice before anyone listens. The senses source
             receives that settled roster through `beginTick`. Each creature in roster order
             receives its bodily and traced senses, its Program is called and the intent is
-            staged within the body's bounds. Only Master Control acts on it, on the next tick.
+            staged within the body's bounds. Only Master Control can accept and apply it.
 
             \param senses_source Fills eyes, ears and irradiance per creature. Storage it wires in
                    is valid for that creature's `program_tick` call only.

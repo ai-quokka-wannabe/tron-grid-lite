@@ -917,18 +917,17 @@ int verifyAcoustics(const Device& device, const BvhLib::Bvh& bvh, const std::vec
     the host rezzes them into the world; then, for as long as the world tells ticks (or for
     `ticks` of them, when bounded), each whole telling — the rows and every own body's letter —
     is handed to the roster, the Programs tick against senses answered by the very `radiance` the
-    User's window renders with, and every intent goes back over the wire for Master Control's
-    physics to judge and act on. Poses advance only by the world's telling; this process moves
+    User's window renders with. Only an acting host sends the intents back to Master Control. Poses advance only by the world's telling; this process moves
     nothing itself.
 */
-[[nodiscard]] int hostCreatures(const Device& device, const BvhLib::Bvh& bvh, const std::string& program_identifier, const std::string& master_control_address,
+[[nodiscard]] int hostCreatures(const Device& device, const BvhLib::Bvh& bvh, const WorldHostLib::ProgramChoice& program, const std::string& master_control_address,
     const uint32_t ticks, const std::filesystem::path& shader_directory, LoggingLib::Logger& logger)
 {
     const std::filesystem::path directory{ProgramLib::defaultDirectory()};
 
     // The ground is only the standing height the Program's bodies rez at on this side; the
     // world's physics owns where they stand from the first telling on.
-    RosterLib::Roster roster{directory, program_identifier, 1u, [](float x, float z) {
+    RosterLib::Roster roster{directory, program.identifier(), 1u, [](float x, float z) {
                                  return gridMeshHeight(x, z, GRID_FLOOR_CONFIG);
                              }};
 
@@ -969,7 +968,7 @@ int verifyAcoustics(const Device& device, const BvhLib::Bvh& bvh, const std::vec
     std::unique_ptr<SensesTracer> senses_tracer{
         std::make_unique<SensesTracer>(device, *world, stage.materials(), with_room_for_food(flat.instances), max_rays, senses_shader, logger)};
 
-    WorldHostLib::Host host{master_control_address, std::chrono::milliseconds{5000}, roster};
+    WorldHostLib::Host host{program.connect(master_control_address, std::chrono::milliseconds{5000}, roster)};
 
     // The world's reflection attenuation, as WELCOME told it: what every hosted eye and ear perceives with.
     const float reflection_attenuation{host.welcome().reflection_attenuation};
@@ -978,7 +977,7 @@ int verifyAcoustics(const Device& device, const BvhLib::Bvh& bvh, const std::vec
     std::uint64_t guest_shapes_seen{0u};
     logger.logInfo("Hosting: Master Control at " + master_control_address + ", tick " + std::to_string(host.welcome().current_tick) + ", client id "
         + std::to_string(host.welcome().client_id) + ", reflection attenuation " + std::to_string(host.welcome().reflection_attenuation) + "; creature "
-        + std::to_string(host.wireIdentity(0u)) + " rezzed from Program \"" + program_identifier + "\".");
+        + std::to_string(host.wireIdentity(0u)) + " rezzed from Program \"" + program.identifier() + "\".");
 
     uint64_t first_tick{0u};
     std::string report;
@@ -1531,15 +1530,16 @@ int main(int argc, char** argv)
         bool list_gpus{false};
 
         /*!
-            Identifier of a Program to check, then exit. Never a path — see
+            Identifier of a Program to host. Never a path — see
             [ProgramLib](program_library.hpp): a Program is named and resolved against `programs/`
             beside the executable, so nothing a roster or a creature pack writes can name a file
             elsewhere.
         */
-        std::string program_identifier;
+        WorldHostLib::ProgramChoice program;
+        bool render_options{false};
         //! Clu: a Disk to replay instead of a world to watch. Empty for a live view.
         std::string replay_disk;
-        //! World ticks to host for before leaving; zero hosts until the world ends.
+        //! Number of Program calls before leaving. Zero hosts until the world ends.
         uint32_t host_ticks{0u};
 
         //! Report every Program in the directory and whether each one loads, then exit.
@@ -1608,19 +1608,23 @@ int main(int argc, char** argv)
                 preferred_gpu = value();
             } else if (argument == "--list-gpus") {
                 list_gpus = true;
-            } else if (argument == "--program") {
-                program_identifier = text_after();
+            } else if ((argument == "--program") || (argument == "--watch")) {
+                program.select(argument, text_after());
             } else if (argument == "--ticks") {
                 host_ticks = value();
             } else if (argument == "--list-programs") {
                 list_programs = true;
             } else if (argument == "--width") {
+                render_options = true;
                 record_width = value();
             } else if (argument == "--height") {
+                render_options = true;
                 record_height = value();
             } else if (argument == "--frames") {
+                render_options = true;
                 record_frames = value();
             } else if (argument == "--output") {
+                render_options = true;
                 record_directory = text_after();
             } else if (!argument.starts_with("--")) {
                 // The positional: where Master Control is. Where the world is comes first; what
@@ -1643,6 +1647,12 @@ int main(int argc, char** argv)
             throw std::runtime_error{"--frames exceeds the benchmark limit of " + std::to_string(UINT32_MAX - WARM_UP_FRAMES) + "."};
         }
 
+        if (program.watching()
+            && (wants_window || wants_debug_view || recording || benchmarking || verify_acoustics || verify_scene || verify_senses || list_gpus || list_programs || mute
+                || render_options)) {
+            throw std::runtime_error{"Run --watch with a Program name. Use --ticks to limit the number of calls."};
+        }
+
         // Grid and wire versions side by side, because the pair is what compatibility means here.
         if (wants_version) {
             logger.logInfo(std::string{"TronGrid Lite "} + TGL_VERSION + " | Link protocol " + std::to_string(LNK_PROTOCOL_VERSION));
@@ -1655,9 +1665,9 @@ int main(int argc, char** argv)
             and clearer than saying it after the Grid has been built and uploaded.
         */
         if (!wants_window && !wants_debug_view && !recording && !benchmarking && !verify_acoustics && !verify_scene && !verify_senses && !list_gpus && !list_programs
-            && program_identifier.empty()) {
+            && program.identifier().empty()) {
             logger.logInfo("Nothing to do. Pass [host:port] --window to watch the world (--mute for no sound), --replay <disk> to play a Disk back, [host:port] "
-                           "--program <name> [--ticks N] to host a creature in it, --debug to inspect the stage, or one of --record, "
+                           "--program <name> [--ticks N] to host a creature, --watch <name> to sense without acting, --debug to inspect the stage, or --record, "
                            "--benchmark, --verify-acoustics, --verify-scene, --verify-senses, --list-gpus, --list-programs.");
             return EXIT_SUCCESS;
         }
@@ -1702,7 +1712,7 @@ int main(int argc, char** argv)
 
         // One role at a time: --program hosts a creature in the world, a window watches it. The
         // training constellation is two processes of this executable, not one wearing two hats.
-        if (!program_identifier.empty() && (wants_window || wants_debug_view)) {
+        if ((!program.identifier().empty()) && (wants_window || wants_debug_view)) {
             logger.logError("One role at a time: --program hosts a creature in the world, --window watches it. Run two instances.");
             return EXIT_FAILURE;
         }
@@ -1832,8 +1842,8 @@ int main(int argc, char** argv)
         }
 
         // The creature host: headless, a device for the eyes, the world's clock for the tick.
-        if (!program_identifier.empty()) {
-            return hostCreatures(device, bvh, program_identifier, master_control_address, host_ticks, shader_directory, logger);
+        if (!program.identifier().empty()) {
+            return hostCreatures(device, bvh, program, master_control_address, host_ticks, shader_directory, logger);
         }
 
         /*
