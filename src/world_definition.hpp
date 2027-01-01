@@ -38,6 +38,9 @@
 //! The Grid: a mirror floor under a low terraced relief, with neon tubes along its grid lines.
 inline constexpr GridFloorConfig GRID_FLOOR_CONFIG{.cells = 64u, .cell_size = 2.0f, .height = 0.0f};
 
+//! The box centre that sets its base on the lowest terrace under its footprint.
+[[nodiscard]] MathLib::Vec3 plantOnFloor(float world_x, float world_z, const MathLib::Vec3& half_extents, const GridFloorConfig& floor_config);
+
 /*!
     The Grid's material table.
 

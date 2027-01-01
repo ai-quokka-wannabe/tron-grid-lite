@@ -284,21 +284,34 @@ float gridMeshHeight(float world_x, float world_z, const GridFloorConfig& config
         return gridSurfaceHeight(world_x, world_z, config);
     }
 
+    return cellLevel(gridCellIndex(world_x, config), gridCellIndex(world_z, config), config);
+}
+
+uint32_t gridCellIndex(const float coordinate, const GridFloorConfig& config)
+{
+    if ((config.cells == 0u) || !(config.cell_size > 0.0f) || std::isnan(coordinate)) {
+        return 0u;
+    }
+
+    // Adding the floor's half-width first can round a point just shy of a riser onto it.
+    // Count whole cells from the centre before shifting the index, as Master Control does.
+    // On an odd grid the centre lies halfway through the middle cell.
+    const double centred{static_cast<double>(coordinate) / static_cast<double>(config.cell_size)};
+    const double cell{std::floor(centred + (0.5 * (config.cells % 2u))) + (config.cells / 2u)};
+    const uint32_t index{static_cast<uint32_t>(std::clamp(cell, 0.0, static_cast<double>(config.cells - 1u)))};
+    // A different spacing may put the mesh's single-precision edge just either side of the
+    // ideal one. Let the actual edge decide which of the two adjoining cells owns the point.
     const float half_size{(static_cast<float>(config.cells) * config.cell_size) * 0.5f};
-    const float cells{static_cast<float>(config.cells)};
-
-    // Positions outside the floor are clamped to its edge rather than extrapolated: there is no
-    // mesh out there to stand on, and the nearest edge is the honest answer.
-    const float grid_x{std::clamp((world_x + half_size) / config.cell_size, 0.0f, cells)};
-    const float grid_z{std::clamp((world_z + half_size) / config.cell_size, 0.0f, cells)};
-
-    // The far edge belongs to the last cell rather than to a cell that does not exist.
-    const uint32_t cell_x{std::min(static_cast<uint32_t>(grid_x), config.cells - 1u)};
-    const uint32_t cell_z{std::min(static_cast<uint32_t>(grid_z), config.cells - 1u)};
-
-    // Piecewise constant: the drawn floor stands every cell flat at its own level, so the height
-    // under a point is the level of the cell that owns it, with the step exactly on the boundary.
-    return cellLevel(cell_x, cell_z, config);
+    const auto edge = [&](const uint32_t at) {
+        return (static_cast<float>(at) * config.cell_size) - half_size;
+    };
+    if ((index > 0u) && (coordinate < edge(index))) {
+        return index - 1u;
+    }
+    if (((index + 1u) < config.cells) && (coordinate >= edge(index + 1u))) {
+        return index + 1u;
+    }
+    return index;
 }
 
 std::vector<GridWall> gridRiserWalls(const GridFloorConfig& config)

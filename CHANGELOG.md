@@ -1340,6 +1340,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Keep a point just short of a step on its own terrace.** Adding half the floor width
+  in single precision could round it across the riser. Height queries and pillar footprints
+  now count whole cells from the centre, as Master Control does.
+
 - **Eyes and ears tilt with the head.** The stage drew a chain pitching over a riser while
   the host kept its sensors level. Their positions and sight lines now follow both rotations,
   and a change of pitch alone also invalidates cached sight and hearing.

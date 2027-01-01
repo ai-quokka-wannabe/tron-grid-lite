@@ -235,6 +235,9 @@ struct NeonGrid {
 */
 [[nodiscard]] float gridMeshHeight(float world_x, float world_z, const GridFloorConfig& config);
 
+//! The cell owning one world coordinate, clamped to the floor. An internal edge starts the next cell.
+[[nodiscard]] uint32_t gridCellIndex(float coordinate, const GridFloorConfig& config);
+
 /*!
     One vertical riser of the drawn floor: a rectangle standing on a cell boundary.
 
