@@ -242,6 +242,10 @@ Trace 3.342041 ms | post 0.294431 ms | frame 3.636273 ms.
 That is 275.006836 frames per second at 1280x720, GPU only.
 ```
 
+For `--record` and `--benchmark`, use positive whole numbers for `--width`, `--height`
+and `--frames`. Each dimension must fit the device's maximum image size. Leave room for
+ten warm-up frames in a benchmark (at most 4,294,967,285 measured frames).
+
 `--benchmark` reports the device's own timestamps after discarding ten warm-up frames, and walks the
 same fixed camera path `--record` does so that two runs compare. It writes nothing.
 

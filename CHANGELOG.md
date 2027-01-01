@@ -1340,6 +1340,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Check recording and benchmark sizes before building the scene.** The parser refuses
+  zero image dimensions and frame counts, and leaves room for ten warm-up frames in a
+  benchmark. The chosen device supplies the upper limit on the image dimensions.
+
 - **Start a first host from a clean clone.** The quick start now fetches Link. The running
   guide says where to create `programs/` and where Master Control listens. The Program
   guide and header describe articulated chains and the senses the Grid delivers today.
