@@ -57,13 +57,10 @@ public:
         \param frames_in_flight Number of independent output images to allocate.
         \param shader_path Path to the compiled `trace.spv`, relative to the working directory.
         \param logger Logger for the upload summary.
-        \param dynamic_instance_capacity Zero — the default, and every mode whose placements never
-               move — renders the world's own static instance buffer, exactly as before. Non-zero
-               buys the live view its moving placements: one host-visible instance buffer per frame
-               in flight, each holding up to this many records, fed by `stageInstances` and traced
-               instead of the static upload. Per frame in flight rather than one buffer, because
-               the host rewrites placements while the device may still be reading the previous
-               frame's.
+        \param dynamic_instance_capacity Zero binds the world's static upload. A non-zero
+               capacity reserves a separate placement buffer for each frame in flight.
+               The live view updates its slots as the world moves. The populated benchmark
+               stages its fixed placements once in slot zero.
     */
     Tracer(const Device& device, const World& world, const std::vector<Material>& materials, uint32_t frames_in_flight, const std::string& shader_path,
         LoggingLib::Logger& logger, uint32_t dynamic_instance_capacity = 0u);
@@ -97,7 +94,13 @@ public:
     */
     void record(const vk::raii::CommandBuffer& command_buffer, uint32_t frame_slot, const Camera& camera, uint32_t max_bounces, float reflection_attenuation) const;
 
-    //! True when this tracer was built with a dynamic instance capacity — the live view's shape.
+    //! The placement count sent to the shader for this slot.
+    [[nodiscard]] uint32_t instanceCount(uint32_t frame_slot) const
+    {
+        return hasDynamicInstances() ? m_dynamic_counts.at(frame_slot) : m_world->instanceCount();
+    }
+
+    //! True when each slot has a placement buffer of its own.
     [[nodiscard]] bool hasDynamicInstances() const noexcept
     {
         return m_dynamic_capacity > 0u;

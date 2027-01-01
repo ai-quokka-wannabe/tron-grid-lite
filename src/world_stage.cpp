@@ -16,6 +16,7 @@
 #include "world_stage.hpp"
 #include "orbs.hpp"
 #include "stage.hpp"
+#include "world_definition.hpp"
 #include <math/matrix.hpp>
 #include <algorithm>
 #include <array>
@@ -67,6 +68,26 @@ namespace
 
 namespace WorldStageLib
 {
+
+    std::vector<WorldClientLib::InterpolatedCreature> benchmarkCreatures()
+    {
+        // Two rows of five on cell centres, clear of the glass and the pillars. Only the
+        // camera moves, so every device sees the same placements throughout the flight.
+        constexpr std::uint32_t COLUMNS{5u};
+        constexpr std::uint32_t ROWS{2u};
+        constexpr float FIRST_X{-9.0f};
+        constexpr float FIRST_Z{-5.0f};
+        constexpr float COLUMN_SPACING{4.0f};
+        constexpr float ROW_SPACING{10.0f};
+        std::vector<WorldClientLib::InterpolatedCreature> creatures;
+        for (std::uint32_t index{0u}; index < (COLUMNS * ROWS); ++index) {
+            const float x{FIRST_X + (static_cast<float>(index % COLUMNS) * COLUMN_SPACING)};
+            const float z{FIRST_Z + (static_cast<float>(index / COLUMNS) * ROW_SPACING)};
+            const float y{gridMeshHeight(x, z, GRID_FLOOR_CONFIG) + RosterLib::BODY_HALF_HEIGHT};
+            creatures.push_back(WorldClientLib::InterpolatedCreature{.creature_id = index + 1u, .position = {x, y, z}});
+        }
+        return creatures;
+    }
 
     WorldStage::WorldStage(BvhLib::Bvh grid, std::vector<Material> grid_materials, const std::uint32_t creature_capacity) :
         m_creature_capacity(creature_capacity),

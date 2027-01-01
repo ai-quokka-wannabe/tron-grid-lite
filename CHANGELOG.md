@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Time the flight with ten creatures on the Grid.** `--benchmark --benchmark-creatures`
+  puts ten stationary bodies on the spectator's stage. Every ray now has their bounds to
+  test as well as the Grid's. The same flight without the switch measures the bare Grid.
+
 - **A Program can watch through a passive body.** `--watch <name>` gives a learner the
   same sight and hearing in one call per delivered world tick. It answers keepalives and
   sends no `ACTIONS`, even if the Program fills them. The [example](docs/WATCHING.md)

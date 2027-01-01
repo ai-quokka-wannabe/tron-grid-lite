@@ -234,7 +234,8 @@ and a Program that opens its own panel also needs a display.
 | `--verify-acoustics` | Do the acoustic shader and the host gather agree? |
 | `--verify-scene` | Do they still agree with the Grid placed at an angle, where transform arithmetic can actually be wrong? |
 | `--verify-senses` | Does a creature's eye agree with the host's first hit? At one bounce the walk collapses, so the agreement is exact. |
-| `--benchmark` | What does each GPU pass cost? |
+| `--benchmark` | What does each GPU pass cost on the bare Grid? |
+| `--benchmark --benchmark-creatures` | What does the same flight cost with ten creatures on the Grid? |
 | `[host:port] --program <name> [--ticks N]` | Host that Program's creature in the world at host:port (default localhost at Tron's port). |
 | `[host:port] --watch <name> [--ticks N]` | Give a Program sight and hearing together without sending any actions. |
 | `--replay <disk>` | Clu: play a Disk back into the window at the speed the world ran. No Master Control needed. |
@@ -254,8 +255,18 @@ ten warm-up frames in a benchmark (at most 4,294,967,285 measured frames).
 create the directory, open a frame or finish writing one, it reports the path and stops
 with a failure exit code. The last file may be incomplete.
 
-`--benchmark` reports the device's own timestamps after discarding ten warm-up frames, and walks the
-same fixed camera path `--record` does so that two runs compare. It writes nothing.
+`--benchmark` flies the same fixed camera path as `--record`. It discards ten warm-up frames
+and reports an exponential moving average of the device timings. The first measured sample starts the
+average. Each later sample has a weight of 5 per cent. Keep the frame count the same between runs and use a Release build.
+
+```text
+TronGridLite --benchmark --benchmark-creatures --gpu 0 --width 1280 --height 720 --frames 120
+```
+
+The ten creatures stand in two rows on the terraces. Each wears the spectator's single-segment
+placeholder body. The camera moves and the bodies stay still. The timing covers tracing and
+post-processing. There is no window, Master Control, food or running Program. Omit
+`--benchmark-creatures` to measure the bare Grid. Neither flight writes any frames.
 
 ## Platforms
 
