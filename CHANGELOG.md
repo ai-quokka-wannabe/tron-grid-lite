@@ -1340,6 +1340,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Keep the spectator on the world's clock.** Repeated and older snapshots cannot move
+  the picture backwards. Each sound keeps the velocity from its own tick for Doppler.
+  A Disk starting at tick zero now gives that first picture its full time on screen.
+
 - **Keep each hosted tick whole.** A Program now sees the world's tick number, even after a
   gap. Each own row takes one matching letter within its contact budget. Guest shapes stay
   with the sounds they made, and a resend carries only the preceding tick's intent.

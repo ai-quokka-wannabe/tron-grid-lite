@@ -30,6 +30,9 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <future>
+#include <limits>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -40,6 +43,18 @@ namespace
 {
 
     constexpr std::chrono::milliseconds PATIENCE{5000};
+    using Recorder = std::unique_ptr<LnkClient, decltype(LnkClientVTable::close)>;
+
+    [[nodiscard]] Recorder recordDisk(const LnkClientVTable& link, const std::string& path, const std::uint64_t first_tick, const float dt)
+    {
+        const LnkWorldDefinition definition{WorldClientLib::worldDefinition()};
+        const std::uint64_t fingerprint{link.world_fingerprint(&definition)};
+        LnkStatus status{LNK_PANIC};
+        Recorder recorder{link.record_open(path.c_str(), fingerprint, first_tick, dt, 0.75f, 0u, &status, nullptr, 0u), link.close};
+        TEST_CHECK_EQUAL(status, LNK_OK);
+        TEST_CHECK(recorder != nullptr);
+        return recorder;
+    }
 
     /*!
         A file in the temporary directory that is removed when the test leaves its scope, by any
@@ -48,15 +63,23 @@ namespace
     */
     class TemporaryFile {
     public:
-        explicit TemporaryFile(const std::string& name) :
-            m_path(std::filesystem::temp_directory_path() / name)
+        explicit TemporaryFile(const std::string& name)
         {
+            const std::filesystem::path base{std::filesystem::temp_directory_path()};
+            for (std::uint32_t attempt{0u}; attempt < 1000u; ++attempt) {
+                m_path = base / ("tgl-replay-" + std::to_string(attempt)) / name;
+                if (std::filesystem::create_directory(m_path.parent_path())) {
+                    return;
+                }
+            }
+            throw std::runtime_error{"Could not reserve a directory for the Disk."};
         }
 
         ~TemporaryFile()
         {
             std::error_code ignored;
             std::filesystem::remove(m_path, ignored);
+            std::filesystem::remove(m_path.parent_path(), ignored);
         }
 
         TemporaryFile(const TemporaryFile&) = delete;
@@ -284,9 +307,8 @@ TEST_CASE(a_master_control_from_a_different_world_is_refused_in_words)
 {
     RehearsalMasterControl other_world{1u};
 
-    std::thread server{[&other_world]() {
-        other_world.expectRefusal();
-    }};
+    // A future from std::async joins even if connecting fails. get() reports a server failure here.
+    std::future<void> server{std::async(std::launch::async, &RehearsalMasterControl::expectRefusal, &other_world)};
     try {
         const WorldClientLib::Client client{other_world.address(), PATIENCE};
         TEST_CHECK(false);
@@ -295,7 +317,7 @@ TEST_CASE(a_master_control_from_a_different_world_is_refused_in_words)
         TEST_CHECK(message.find("refused this Grid") != std::string::npos);
         TEST_CHECK(message.find("different world") != std::string::npos);
     }
-    server.join();
+    server.get();
 }
 
 TEST_CASE(clu_replays_a_disk_paced_by_its_dt_and_stands_still_at_its_end)
@@ -308,17 +330,12 @@ TEST_CASE(clu_replays_a_disk_paced_by_its_dt_and_stands_still_at_its_end)
         thrown one.
     */
     LinkLib::Library library{LinkLib::Library::besideExecutable()};
-    const LnkWorldDefinition definition{WorldClientLib::worldDefinition()};
-    const std::uint64_t fingerprint{library.vtable().world_fingerprint(&definition)};
-    const TemporaryFile disk_file{"tgl-clu-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".disk"};
+    const TemporaryFile disk_file{"tgl-clu-test.disk"};
     const std::filesystem::path& disk{disk_file.path()};
     const std::string path{disk.string()};
 
     {
-        LnkStatus status{LNK_PANIC};
-        // A slow Disk - a tenth of a second per tick - so the pacing is observable.
-        LnkClient* const recorder{library.vtable().record_open(path.c_str(), fingerprint, 10u, 0.1f, 0.75f, 1'700'000'000u, &status, nullptr, 0u)};
-        TEST_CHECK_EQUAL(status, LNK_OK);
+        const Recorder recorder{recordDisk(library.vtable(), path, 10u, 0.1f)};
         for (std::uint64_t tick{11u}; tick <= 13u; ++tick) {
             const LnkTickStateHeader header{.tick = tick, .creature_count = 1u, .food_count = 1u};
             const LnkCreatureState row{.creature_id = 7u,
@@ -332,11 +349,10 @@ TEST_CASE(clu_replays_a_disk_paced_by_its_dt_and_stands_still_at_its_end)
                 .segments = {}};
             // An orb on the Disk too, shrinking a bite a tick: Clu draws the food it recorded.
             const LnkFoodState orb{.food_id = 5u, .position = {2.0f, 0.25f, 2.0f}, .radius = 0.25f, .quantity = 1.0f - (0.1f * static_cast<float>(tick - 11u))};
-            TEST_CHECK_EQUAL(library.vtable().send_tick_state(recorder, &header, &row, &orb), LNK_OK);
+            TEST_CHECK_EQUAL(library.vtable().send_tick_state(recorder.get(), &header, &row, &orb), LNK_OK);
         }
         std::uint8_t everything_left{0u};
-        TEST_CHECK_EQUAL(library.vtable().flush(recorder, &everything_left), LNK_OK);
-        library.vtable().close(recorder);
+        TEST_CHECK_EQUAL(library.vtable().flush(recorder.get(), &everything_left), LNK_OK);
     }
 
     WorldClientLib::Client clu{disk};
@@ -348,26 +364,20 @@ TEST_CASE(clu_replays_a_disk_paced_by_its_dt_and_stands_still_at_its_end)
     TEST_CHECK_EQUAL(clu.welcome().reflection_attenuation, 0.75f);
 
     // The first telling lands at once; the second waits for its time.
-    clu.poll();
+    constexpr std::chrono::steady_clock::time_point START{};
+    clu.poll(START);
     TEST_CHECK_EQUAL(clu.tick(), 11u);
     TEST_CHECK_EQUAL(clu.creatureCount(), 1u);
     TEST_CHECK_EQUAL(clu.foods().size(), static_cast<std::size_t>(1u));
     TEST_CHECK_CLOSE(clu.foods().front().quantity, 1.0f, 1e-6f);
-    clu.poll();
+    clu.poll(START);
     TEST_CHECK_EQUAL(clu.tick(), 11u);
     TEST_CHECK(!clu.ended());
 
-    // Past one dt the second lands; past three, the Disk is played out and the last stands.
-    const std::chrono::steady_clock::time_point deadline{std::chrono::steady_clock::now() + std::chrono::seconds{3}};
-    while ((clu.tick() < 12u) && (std::chrono::steady_clock::now() < deadline)) {
-        clu.poll();
-        std::this_thread::sleep_for(std::chrono::milliseconds{5});
-    }
+    // 0.1f is slightly longer than 100 ms. Step just inside each interval.
+    clu.poll(START + std::chrono::milliseconds{101});
     TEST_CHECK_EQUAL(clu.tick(), 12u);
-    while (!clu.ended() && (std::chrono::steady_clock::now() < deadline)) {
-        clu.poll();
-        std::this_thread::sleep_for(std::chrono::milliseconds{5});
-    }
+    clu.poll(START + std::chrono::milliseconds{201});
     TEST_CHECK(clu.ended());
     TEST_CHECK_EQUAL(clu.tick(), 13u);
     TEST_CHECK_CLOSE(clu.interpolated(1.0f).front().position[0], 13.0f, 1e-6f);
@@ -376,15 +386,304 @@ TEST_CASE(clu_replays_a_disk_paced_by_its_dt_and_stands_still_at_its_end)
     TEST_CHECK_EQUAL(clu.creatureCount(), 1u);
 }
 
+TEST_CASE(a_disk_starting_at_zero_waits_for_tick_one)
+{
+    const LinkLib::Library library{LinkLib::Library::besideExecutable()};
+    const LnkClientVTable& link{library.vtable()};
+    const TemporaryFile disk{"tgl-zero.disk"};
+    {
+        const Recorder recorder{recordDisk(link, disk.path().string(), 0u, 1.0f)};
+        for (std::uint64_t tick{0u}; tick <= 1u; ++tick) {
+            const LnkTickStateHeader header{.tick = tick, .creature_count = 1u, .food_count = 0u};
+            const LnkCreatureState row{creature(7u, static_cast<float>(tick), 0.0f)};
+            TEST_CHECK_EQUAL(link.send_tick_state(recorder.get(), &header, &row, nullptr), LNK_OK);
+        }
+        std::uint8_t remaining{0u};
+        TEST_CHECK_EQUAL(link.flush(recorder.get(), &remaining), LNK_OK);
+    }
+
+    constexpr std::chrono::steady_clock::time_point START{};
+    WorldClientLib::Client clu{disk.path()};
+    clu.poll(START);
+    TEST_CHECK_EQUAL(clu.tick(), 0u);
+    TEST_CHECK_EQUAL(clu.creatureCount(), 1u);
+    TEST_CHECK(!clu.ended());
+    clu.poll(START + std::chrono::seconds{1} - std::chrono::steady_clock::duration{1});
+    TEST_CHECK_EQUAL(clu.tick(), 0u);
+    clu.poll(START + std::chrono::seconds{1});
+    TEST_CHECK_EQUAL(clu.tick(), 1u);
+    TEST_CHECK(clu.ended());
+}
+
+TEST_CASE(two_disks_with_the_same_name_never_share_a_file)
+{
+    const TemporaryFile first{"world.disk"};
+    const TemporaryFile second{"world.disk"};
+    TEST_CHECK(first.path().parent_path() != second.path().parent_path());
+}
+
+TEST_CASE(a_bad_tick_length_can_neither_stop_replay_nor_poison_the_blend)
+{
+    const LinkLib::Library library{LinkLib::Library::besideExecutable()};
+    const LnkClientVTable& link{library.vtable()};
+    const LnkWorldDefinition definition{WorldClientLib::worldDefinition()};
+    for (const float dt : {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), 0.0f, -1.0f}) {
+        const TemporaryFile disk{"clock.disk"};
+        {
+            LnkStatus status{LNK_PANIC};
+            const Recorder recorder{
+                link.record_open(disk.path().string().c_str(), link.world_fingerprint(&definition), 0u, dt, 0.75f, 0u, &status, nullptr, 0u), link.close};
+            // Newer Link builds already refuse non-finite lengths at the writer.
+            if (!std::isfinite(dt) && (status == LNK_REFUSED)) {
+                TEST_CHECK(recorder == nullptr);
+                TEST_CHECK(!std::filesystem::exists(disk.path()));
+                continue;
+            }
+            TEST_CHECK_EQUAL(status, LNK_OK);
+            TEST_CHECK(recorder != nullptr);
+            for (std::uint64_t tick{0u}; tick <= 1u; ++tick) {
+                const LnkTickStateHeader header{.tick = tick, .creature_count = 1u, .food_count = 0u};
+                const LnkCreatureState row{creature(7u, 5.0f + static_cast<float>(tick), 0.0f)};
+                TEST_CHECK_EQUAL(link.send_tick_state(recorder.get(), &header, &row, nullptr), LNK_OK);
+            }
+            std::uint8_t remaining{0u};
+            TEST_CHECK_EQUAL(link.flush(recorder.get(), &remaining), LNK_OK);
+        }
+
+        constexpr std::chrono::steady_clock::time_point START{};
+        constexpr std::chrono::microseconds STEP{31250};
+        WorldClientLib::Client clu{disk.path()};
+        TEST_CHECK(clu.poll(START));
+        TEST_CHECK_EQUAL(clu.tick(), 0u);
+        TEST_CHECK(!clu.poll(START + (STEP / 2)));
+        TEST_CHECK(clu.poll(START + STEP));
+        TEST_CHECK_EQUAL(clu.tick(), 1u);
+        const float fraction{clu.blendFraction(START + STEP + (STEP / 2))};
+        TEST_CHECK_EQUAL(fraction, 0.5f);
+        const std::vector<WorldClientLib::InterpolatedCreature> picture{clu.interpolated(fraction)};
+        TEST_CHECK_EQUAL(picture.size(), 1u);
+        TEST_CHECK_EQUAL(picture.front().position[0], 5.5f);
+    }
+}
+
+TEST_CASE(a_departure_waits_for_its_recorded_tick_before_the_empty_picture)
+{
+    const LinkLib::Library library{LinkLib::Library::besideExecutable()};
+    const LnkClientVTable& link{library.vtable()};
+    const TemporaryFile disk{"tgl-departure.disk"};
+    {
+        const Recorder recorder{recordDisk(link, disk.path().string(), 100u, 1.0f)};
+        constexpr LnkTickStateHeader FIRST{.tick = 101u, .creature_count = 1u, .food_count = 0u};
+        const LnkCreatureState row{creature(7u, 5.0f, 0.0f)};
+        TEST_CHECK_EQUAL(link.send_tick_state(recorder.get(), &FIRST, &row, nullptr), LNK_OK);
+        LnkDerez departure{};
+        departure.tick = 102u;
+        departure.creature_id = row.creature_id;
+        TEST_CHECK_EQUAL(link.send_derez(recorder.get(), &departure), LNK_OK);
+        constexpr LnkTickStateHeader NEXT{.tick = 102u, .creature_count = 0u, .food_count = 0u};
+        TEST_CHECK_EQUAL(link.send_tick_state(recorder.get(), &NEXT, nullptr, nullptr), LNK_OK);
+        std::uint8_t remaining{0u};
+        TEST_CHECK_EQUAL(link.flush(recorder.get(), &remaining), LNK_OK);
+    }
+    constexpr std::chrono::steady_clock::time_point START{};
+    WorldClientLib::Client clu{disk.path()};
+    clu.poll(START);
+    TEST_CHECK_EQUAL(clu.tick(), 101u);
+    TEST_CHECK(clu.newest(7u) != nullptr);
+    clu.poll(START + std::chrono::milliseconds{999});
+    TEST_CHECK(clu.newest(7u) != nullptr);
+    clu.poll(START + std::chrono::seconds{1});
+    TEST_CHECK_EQUAL(clu.tick(), 102u);
+    TEST_CHECK_EQUAL(clu.creatureCount(), 0u);
+    TEST_CHECK(clu.ended());
+}
+
+TEST_CASE(a_rejected_first_row_cannot_set_the_replay_clock)
+{
+    const LinkLib::Library library{LinkLib::Library::besideExecutable()};
+    const LnkClientVTable& link{library.vtable()};
+    const TemporaryFile disk{"tgl-stale.disk"};
+    {
+        const Recorder recorder{recordDisk(link, disk.path().string(), 100u, 1.0f)};
+        for (const std::uint64_t tick : {0u, 101u}) {
+            const LnkTickStateHeader header{.tick = tick, .creature_count = 1u, .food_count = 0u};
+            const LnkCreatureState row{creature(7u, static_cast<float>(tick), 0.0f)};
+            TEST_CHECK_EQUAL(link.send_tick_state(recorder.get(), &header, &row, nullptr), LNK_OK);
+        }
+        std::uint8_t remaining{0u};
+        TEST_CHECK_EQUAL(link.flush(recorder.get(), &remaining), LNK_OK);
+    }
+    WorldClientLib::Client clu{disk.path()};
+    clu.poll(std::chrono::steady_clock::time_point{});
+    TEST_CHECK_EQUAL(clu.tick(), 101u);
+    TEST_CHECK(clu.newest(7u) != nullptr);
+}
+
+TEST_CASE(older_rows_and_departures_cannot_rewind_a_spectator)
+{
+    RehearsalMasterControl rehearsal{};
+    std::future<void> server{std::async(std::launch::async, &RehearsalMasterControl::acceptAndWelcome, &rehearsal, 100u)};
+    WorldClientLib::Client client{rehearsal.address(), PATIENCE};
+    server.get();
+    rehearsal.tellTick(102u, {creature(7u, 5.0f, 0.0f)});
+    pollUntilTick(client, 102u);
+    rehearsal.tellTick(102u, {creature(7u, 50.0f, 0.0f)});
+    rehearsal.tellTick(101u, {creature(7u, 40.0f, 0.0f)});
+    LnkDerez stale{};
+    stale.tick = 101u;
+    stale.creature_id = 7u;
+    rehearsal.tellDerez(stale);
+    LnkEvent event{};
+    event.tick = 101u;
+    event.creature_id = 7u;
+    event.kind = LNK_EVENT_SCRATCH;
+    event.strength = 1.0f;
+    rehearsal.tellEvent(event);
+    rehearsal.tellTick(103u, {creature(7u, 6.0f, 0.0f)});
+    pollUntilTick(client, 103u);
+    TEST_CHECK_EQUAL(client.interpolated(0.0f).front().position[0], 5.0f);
+    TEST_CHECK(client.drainEvents().empty());
+}
+
+TEST_CASE(a_call_keeps_its_velocity_when_the_caller_has_already_left)
+{
+    RehearsalMasterControl rehearsal{};
+    std::future<void> server{std::async(std::launch::async, &RehearsalMasterControl::acceptAndWelcome, &rehearsal, 100u)};
+    WorldClientLib::Client client{rehearsal.address(), PATIENCE};
+    server.get();
+    LnkCreatureState caller{creature(7u, 5.0f, 0.0f)};
+    caller.velocity[2] = -0.75f;
+    rehearsal.tellTick(101u, {caller});
+    LnkEvent call{};
+    call.tick = 101u;
+    call.creature_id = caller.creature_id;
+    call.kind = LNK_EVENT_VOCALISATION;
+    call.strength = 1.0f;
+    rehearsal.tellEvent(call);
+    rehearsal.tellTick(102u, {});
+    pollUntilTick(client, 102u);
+    const std::vector<WorldClientLib::SoundEvent> heard{client.drainEvents()};
+    TEST_CHECK_EQUAL(heard.size(), 1u);
+    TEST_CHECK_EQUAL(heard.front().m_event.tick, 101u);
+    TEST_CHECK_EQUAL(heard.front().m_source_velocity.z, -0.75f);
+}
+
+TEST_CASE(a_departure_on_the_callers_tick_preserves_its_voice_and_scratch_velocity)
+{
+    RehearsalMasterControl rehearsal{};
+    std::future<void> server{std::async(std::launch::async, &RehearsalMasterControl::acceptAndWelcome, &rehearsal, 100u)};
+    WorldClientLib::Client client{rehearsal.address(), PATIENCE};
+    server.get();
+    LnkCreatureState caller{creature(7u, 5.0f, 0.0f)};
+    caller.velocity[2] = -0.75f;
+    rehearsal.tellTick(101u, {caller});
+    LnkDerez departure{};
+    departure.tick = 101u;
+    departure.creature_id = caller.creature_id;
+    rehearsal.tellDerez(departure);
+
+    LnkEvent sound{};
+    sound.tick = 101u;
+    sound.creature_id = caller.creature_id;
+    sound.strength = 1.0f;
+    sound.kind = LNK_EVENT_VOCALISATION;
+    rehearsal.tellEvent(sound);
+    sound.kind = LNK_EVENT_SCRATCH;
+    rehearsal.tellEvent(sound);
+    sound.kind = LNK_EVENT_FOOD_GONE;
+    rehearsal.tellEvent(sound);
+    rehearsal.tellTick(102u, {});
+    // A scratch without a row in the new snapshot cannot inherit tick 101's velocity.
+    sound.tick = 102u;
+    sound.kind = LNK_EVENT_SCRATCH;
+    rehearsal.tellEvent(sound);
+    rehearsal.tellTick(103u, {});
+    pollUntilTick(client, 103u);
+
+    const std::vector<WorldClientLib::SoundEvent> heard{client.drainEvents()};
+    TEST_CHECK_EQUAL(heard.size(), 3u);
+    TEST_CHECK_EQUAL(heard.at(0).m_event.kind, LNK_EVENT_VOCALISATION);
+    TEST_CHECK_EQUAL(heard.at(0).m_source_velocity.z, -0.75f);
+    TEST_CHECK_EQUAL(heard.at(1).m_event.kind, LNK_EVENT_SCRATCH);
+    TEST_CHECK_EQUAL(heard.at(1).m_source_velocity.z, -0.75f);
+    TEST_CHECK_EQUAL(heard.at(2).m_event.kind, LNK_EVENT_FOOD_GONE);
+    TEST_CHECK_EQUAL(heard.at(2).m_source_velocity.z, 0.0f);
+}
+
+TEST_CASE(a_departure_between_snapshots_does_not_restart_the_survivors_blend)
+{
+    RehearsalMasterControl rehearsal{};
+    std::future<void> server{std::async(std::launch::async, &RehearsalMasterControl::acceptAndWelcome, &rehearsal, 100u)};
+    WorldClientLib::Client client{rehearsal.address(), PATIENCE};
+    server.get();
+    constexpr std::chrono::steady_clock::time_point START{};
+    constexpr std::chrono::steady_clock::time_point REMOVAL{START + std::chrono::milliseconds{100}};
+    constexpr std::chrono::steady_clock::time_point NEXT{REMOVAL + std::chrono::milliseconds{100}};
+    const std::chrono::steady_clock::time_point deadline{std::chrono::steady_clock::now() + PATIENCE};
+    rehearsal.tellTick(101u, {creature(7u, 5.0f, 0.0f), creature(8u, 1.0f, 0.0f)});
+    rehearsal.tellTick(102u, {creature(7u, 6.0f, 0.0f), creature(8u, 1.0f, 0.0f)});
+    while (client.tick() < 102u) {
+        client.poll(START);
+        TEST_CHECK(std::chrono::steady_clock::now() < deadline);
+        std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+    TEST_CHECK_EQUAL(client.blendFraction(REMOVAL), 1.0f);
+
+    LnkDerez departure{};
+    departure.tick = 103u;
+    departure.creature_id = 8u;
+    rehearsal.tellDerez(departure);
+    while (client.tick() < 103u) {
+        TEST_CHECK(!client.poll(REMOVAL));
+        TEST_CHECK(std::chrono::steady_clock::now() < deadline);
+        std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+    TEST_CHECK_EQUAL(client.creatureCount(), 1u);
+    TEST_CHECK_EQUAL(client.interpolated(client.blendFraction(REMOVAL)).at(0).position[0], 6.0f);
+
+    // The row for 103 arrives in a separate poll, after the clock already reads 103.
+    rehearsal.tellTick(103u, {creature(7u, 7.0f, 0.0f)});
+    while (!client.poll(NEXT)) {
+        TEST_CHECK(std::chrono::steady_clock::now() < deadline);
+        std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+    TEST_CHECK_EQUAL(client.interpolated(client.blendFraction(NEXT)).at(0).position[0], 6.0f);
+    TEST_CHECK_EQUAL(client.interpolated(client.blendFraction(NEXT + std::chrono::microseconds{15625})).at(0).position[0], 6.5f);
+    TEST_CHECK_EQUAL(client.interpolated(client.blendFraction(NEXT + std::chrono::milliseconds{100})).at(0).position[0], 7.0f);
+}
+
+TEST_CASE(a_late_call_after_departure_cannot_borrow_the_callers_old_tick)
+{
+    RehearsalMasterControl rehearsal{};
+    std::future<void> server{std::async(std::launch::async, &RehearsalMasterControl::acceptAndWelcome, &rehearsal, 100u)};
+    WorldClientLib::Client client{rehearsal.address(), PATIENCE};
+    server.get();
+    LnkCreatureState caller{creature(7u, 5.0f, 0.0f)};
+    caller.velocity[2] = -0.75f;
+    rehearsal.tellTick(101u, {caller});
+    LnkDerez departure{};
+    departure.tick = 102u;
+    departure.creature_id = caller.creature_id;
+    rehearsal.tellDerez(departure);
+    LnkEvent call{};
+    call.tick = 101u;
+    call.creature_id = caller.creature_id;
+    call.kind = LNK_EVENT_VOCALISATION;
+    call.strength = 1.0f;
+    rehearsal.tellEvent(call);
+    // A later message proves the client has passed the call in the stream before we drain.
+    rehearsal.tellTick(103u, {});
+    pollUntilTick(client, 103u);
+    TEST_CHECK(client.drainEvents().empty());
+}
+
 TEST_CASE(the_world_is_told_interpolated_and_ended)
 {
     RehearsalMasterControl rehearsal{};
 
-    std::thread server{[&rehearsal]() {
-        rehearsal.acceptAndWelcome(100u);
-    }};
+    std::future<void> server{std::async(std::launch::async, &RehearsalMasterControl::acceptAndWelcome, &rehearsal, 100u)};
     WorldClientLib::Client client{rehearsal.address(), PATIENCE};
-    server.join();
+    server.get();
 
     TEST_CHECK_EQUAL(client.welcome().current_tick, 100u);
     TEST_CHECK_EQUAL(client.tick(), 100u);
@@ -421,7 +720,7 @@ TEST_CASE(the_world_is_told_interpolated_and_ended)
     event.strength = 0.9f;
     rehearsal.tellEvent(event);
     const std::chrono::steady_clock::time_point deadline{std::chrono::steady_clock::now() + PATIENCE};
-    std::vector<LnkEvent> heard{};
+    std::vector<WorldClientLib::SoundEvent> heard{};
     while (heard.empty()) {
         client.poll();
         heard = client.drainEvents();
@@ -430,7 +729,7 @@ TEST_CASE(the_world_is_told_interpolated_and_ended)
         }
     }
     TEST_CHECK_EQUAL(heard.size(), 1u);
-    TEST_CHECK_EQUAL(heard.front().creature_id, 7u);
+    TEST_CHECK_EQUAL(heard.front().m_event.creature_id, 7u);
     TEST_CHECK(client.drainEvents().empty());
 
     // A snapshot without the creature removes it: the broadcast is the whole world, so absence
@@ -460,11 +759,9 @@ TEST_CASE(the_world_is_told_interpolated_and_ended)
 TEST_CASE(a_pinged_spectator_answers_pong_because_silence_gets_it_reaped)
 {
     RehearsalMasterControl rehearsal{};
-    std::thread server{[&rehearsal]() {
-        rehearsal.acceptAndWelcome(300u);
-    }};
+    std::future<void> server{std::async(std::launch::async, &RehearsalMasterControl::acceptAndWelcome, &rehearsal, 300u)};
     WorldClientLib::Client client{rehearsal.address(), PATIENCE};
-    server.join();
+    server.get();
 
     /*
         A spectator is legitimately mute - it never sends ACTIONS - so the PONG is the one proof
@@ -489,11 +786,9 @@ TEST_CASE(a_pinged_spectator_answers_pong_because_silence_gets_it_reaped)
 TEST_CASE(the_orbs_of_each_telling_are_kept_and_a_gone_one_leaves_the_rows)
 {
     RehearsalMasterControl rehearsal{};
-    std::thread server{[&rehearsal]() {
-        rehearsal.acceptAndWelcome(400u);
-    }};
+    std::future<void> server{std::async(std::launch::async, &RehearsalMasterControl::acceptAndWelcome, &rehearsal, 400u)};
     WorldClientLib::Client client{rehearsal.address(), PATIENCE};
-    server.join();
+    server.get();
     TEST_CHECK(client.foods().empty());
 
     // Two orbs beside a creature: kept whole, in the world's order, so the stage can draw them.
@@ -522,11 +817,9 @@ TEST_CASE(the_orbs_of_each_telling_are_kept_and_a_gone_one_leaves_the_rows)
 TEST_CASE(a_derez_between_snapshots_removes_the_creature)
 {
     RehearsalMasterControl rehearsal{};
-    std::thread server{[&rehearsal]() {
-        rehearsal.acceptAndWelcome(200u);
-    }};
+    std::future<void> server{std::async(std::launch::async, &RehearsalMasterControl::acceptAndWelcome, &rehearsal, 200u)};
     WorldClientLib::Client client{rehearsal.address(), PATIENCE};
-    server.join();
+    server.get();
 
     rehearsal.tellTick(201u, {creature(3u, 1.0f, 0.0f), creature(4u, 2.0f, 0.0f)});
     pollUntilTick(client, 201u);

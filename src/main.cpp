@@ -2032,9 +2032,7 @@ int main(int argc, char** argv)
             &channel);
 
         std::size_t watched_creatures{0u};
-        std::uint64_t interpolation_tick{world_client != nullptr ? world_client->tick() : 0u};
         std::uint64_t bodies_generation{0u};
-        std::chrono::steady_clock::time_point telling_arrived{std::chrono::steady_clock::now()};
         float published_alpha{-1.0f};
 
         while (!window->shouldClose() && !channel.render_failed) {
@@ -2047,7 +2045,9 @@ int main(int argc, char** argv)
                 */
                 window->pumpEvents();
                 const bool was_ended{world_client->ended()};
-                world_client->poll();
+                if (world_client->poll()) {
+                    published_alpha = -1.0f;
+                }
                 if (world_client->ended() && !was_ended) {
                     logger.logInfo("Clu: the Disk is played out at tick " + std::to_string(world_client->tick()) + "; the last telling stands.");
                 }
@@ -2056,12 +2056,12 @@ int main(int argc, char** argv)
                     watched_creatures = world_client->creatureCount();
                     logger.logInfo("The world holds " + std::to_string(watched_creatures) + " creature(s) at tick " + std::to_string(world_client->tick()) + ".");
 
-                    // A DEREZ between tellings changes the world without moving the tick, and a
-                    // saturated blend would otherwise leave the departed standing until the next
-                    // one. A changed count always republishes.
+                    // A departure changes the picture even when the last blend is complete.
+                    // Republish the survivors without restarting their blend.
                     published_alpha = -1.0f;
                 }
-                for (const LnkEvent& event : world_client->drainEvents()) {
+                for (const WorldClientLib::SoundEvent& sound : world_client->drainEvents()) {
+                    const LnkEvent& event{sound.m_event};
                     if (verbose) {
                         const char* const verb{(event.kind == LNK_EVENT_SCRATCH) ? " scratched at strength "
                                 : (event.kind == LNK_EVENT_FOOD_GONE)            ? " emptied an orb, its pew at strength "
@@ -2070,13 +2070,8 @@ int main(int argc, char** argv)
                             + std::to_string(event.tick) + ".");
                     }
                     if (mixer != nullptr) {
-                        // The ears: where it happened, how fast its source moves (the newest
-                        // telling's velocity - the Doppler the owner ruled owed now), how loud.
-                        // A pew's source is the orb, which stands still; soundOf knows.
-                        const LnkCreatureState* const source{world_client->newest(event.creature_id)};
                         mixer->setListener(channel.currentListener());
-                        mixer->sound(AudioLib::soundOf(event,
-                            (source != nullptr) ? MathLib::Vec3{source->velocity[0], source->velocity[1], source->velocity[2]} : MathLib::Vec3{}));
+                        mixer->sound(AudioLib::soundOf(event, sound.m_source_velocity));
                     }
                 }
 
@@ -2088,11 +2083,7 @@ int main(int argc, char** argv)
                     the blend still changes: once it saturates and no new telling comes, the world
                     is still, and a still world owes the render thread no frames at all.
                 */
-                if (world_client->tick() != interpolation_tick) {
-                    interpolation_tick = world_client->tick();
-                    telling_arrived = std::chrono::steady_clock::now();
-                    published_alpha = -1.0f;
-                }
+                const float alpha{world_client->blendFraction()};
 
                 // A body arrived or left with its shape: the stage rebuilds its scene, and the
                 // render thread is handed the new world with the placements that name it.
@@ -2102,15 +2093,12 @@ int main(int argc, char** argv)
                     channel.publishScene(RenderChannel::SceneUpload{.flat = world_stage->flatScene(),
                                              .materials = world_stage->materials(),
                                              .instance_capacity = world_stage->instanceCapacity()},
-                        world_stage->records(world_client->interpolated(1.0f), world_client->foods()));
+                        world_stage->records(world_client->interpolated(alpha), world_client->foods()));
                     published_alpha = -1.0f;
                     if (verbose) {
                         logger.logInfo("The world's shapes changed (generation " + std::to_string(bodies_generation) + "); the device's world was rebuilt.");
                     }
                 }
-                const float nominal_dt{world_client->welcome().nominal_dt_seconds};
-                const float since_arrival{std::chrono::duration<float>{std::chrono::steady_clock::now() - telling_arrived}.count()};
-                const float alpha{(nominal_dt > 0.0f) ? std::clamp(since_arrival / nominal_dt, 0.0f, 1.0f) : 1.0f};
                 if (alpha != published_alpha) {
                     channel.publishWorld(world_stage->records(world_client->interpolated(alpha), world_client->foods()));
                     published_alpha = alpha;

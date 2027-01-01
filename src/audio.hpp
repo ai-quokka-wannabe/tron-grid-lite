@@ -71,9 +71,9 @@ namespace AudioLib
 
     /*!
         The sound an EVENT makes: a vocalisation pings at its caller's pitch, a scratch rasps, an
-        orb gone pews. `source_velocity` is the newest telling's velocity of the event's
-        creature, the Doppler the owner ruled owed - except for a pew, whose source is the orb
-        and not its eater, and an orb does not move.
+        orb gone pews. An event must match the current tick and its accepted snapshot.
+        The client takes `source_velocity` from that snapshot before queuing the sound.
+        A pew comes from the stationary orb, so the eater's velocity does not affect it.
     */
     [[nodiscard]] Sound soundOf(const LnkEvent& event, const MathLib::Vec3& source_velocity) noexcept;
 

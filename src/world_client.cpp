@@ -27,6 +27,13 @@
 namespace
 {
 
+    //! A Disk from an older writer can lack a usable clock. Pace and blend by the same step.
+    [[nodiscard]] float tickSeconds(const LnkWelcome& welcome)
+    {
+        const float seconds{welcome.nominal_dt_seconds};
+        return (std::isfinite(seconds) && (seconds > 0.0f)) ? seconds : RosterLib::TICK_SECONDS;
+    }
+
     //! The two poses' straight blend, except yaw, which takes the shortest arc across ±pi.
     [[nodiscard]] WorldClientLib::InterpolatedCreature blend(const WorldClientLib::CreatureTrack& track, const float alpha)
     {
@@ -149,7 +156,7 @@ namespace WorldClientLib
         }
 
         m_tick = m_welcome.current_tick;
-        m_replay = Replay{.began = std::chrono::steady_clock::now(), .first_tick = 0u, .pending = std::nullopt};
+        m_replay.emplace();
     }
 
     Client::~Client()
@@ -159,7 +166,27 @@ namespace WorldClientLib
         }
     }
 
-    void Client::poll()
+    bool Client::poll(const std::chrono::steady_clock::time_point now)
+    {
+        const std::optional<std::uint64_t> before{m_last_telling};
+        drainMessages(now);
+        if (m_last_telling == before) {
+            return false;
+        }
+        m_telling_arrived = now;
+        return true;
+    }
+
+    float Client::blendFraction(const std::chrono::steady_clock::time_point now) const noexcept
+    {
+        if (!m_last_telling.has_value()) {
+            return 1.0f;
+        }
+        const float elapsed{std::chrono::duration<float>{now - m_telling_arrived}.count()};
+        return std::clamp(elapsed / tickSeconds(m_welcome), 0.0f, 1.0f);
+    }
+
+    void Client::drainMessages(const std::chrono::steady_clock::time_point now)
     {
         if (m_ended) {
             return;
@@ -168,22 +195,23 @@ namespace WorldClientLib
 
         for (;;) {
             /*
-                Clu's pacing: a telling read ahead of its time waits here, whole, until the
-                wall clock reaches its tick - the Disk plays at the speed the world ran, and
-                the picture interpolates between tellings exactly as it does for a live world.
-                Everything before that telling on the Disk has already been applied, so the
-                order of the record is the order of the picture.
+                A snapshot or departure read ahead of its time waits here. Apply it before
+                asking Link for another message, preserving both the order of the Disk and
+                the lifetime of the borrowed rows.
             */
-            if (m_replay.has_value() && m_replay->pending.has_value()) {
-                const float dt{(m_welcome.nominal_dt_seconds > 0.0f) ? m_welcome.nominal_dt_seconds : 0.03125f};
-                const float elapsed{std::chrono::duration<float>{std::chrono::steady_clock::now() - m_replay->began}.count()};
-                const std::uint64_t due{m_replay->first_tick + static_cast<std::uint64_t>(elapsed / dt)};
-                if (m_replay->pending->header.tick > due) {
+            if (m_replay.has_value() && m_replay->m_pending.has_value()) {
+                // Compare elapsed seconds, so a Disk beginning near the last possible tick
+                // can never wrap the replay clock. Subtract the tick numbers before converting.
+                const double dt{tickSeconds(m_welcome)};
+                const double elapsed{std::chrono::duration<double>{now - m_replay->m_began}.count()};
+                const LnkMessageView& pending{*m_replay->m_pending};
+                const std::uint64_t tick{pending.type == LNK_MSG_DEREZ ? pending.as.derez.tick : pending.as.tick_state.header.tick};
+                const std::uint64_t first{*m_replay->m_first_tick};
+                if ((tick > first) && ((static_cast<double>(tick - first) * dt) > elapsed)) {
                     return;
                 }
-                const PendingTelling telling{std::move(*m_replay->pending)};
-                m_replay->pending.reset();
-                applyTelling(telling.header, telling.rows.empty() ? nullptr : telling.rows.data(), telling.foods.empty() ? nullptr : telling.foods.data());
+                apply(pending);
+                m_replay->m_pending.reset();
             }
 
             const LnkStatus status{m_library.vtable().poll(m_connection, &view)};
@@ -202,25 +230,27 @@ namespace WorldClientLib
                 throw std::runtime_error{"The wire refused: " + statusName(status) + "."};
             }
 
-            if (m_replay.has_value() && (view.type == LNK_MSG_TICK_STATE)) {
-                // Read ahead: kept whole, because the rows are borrowed only until the next poll.
-                const LnkTickStateHeader& header{view.as.tick_state.header};
-                PendingTelling telling{};
-                telling.header = header;
-                telling.rows.assign(view.as.tick_state.states, view.as.tick_state.states + header.creature_count);
-                if (header.food_count > 0u) {
-                    telling.foods.assign(view.as.tick_state.foods, view.as.tick_state.foods + header.food_count);
+            if (m_replay.has_value()) {
+                if (view.type == LNK_MSG_BYE) {
+                    m_ended = true;
+                    return;
                 }
-                if (m_replay->first_tick == 0u) {
-                    m_replay->first_tick = header.tick;
-                    m_replay->began = std::chrono::steady_clock::now();
+                if (view.type == LNK_MSG_TICK_STATE) {
+                    const std::uint64_t tick{view.as.tick_state.header.tick};
+                    if ((tick < m_tick) || (m_last_telling == tick)) {
+                        continue;
+                    }
+                    if (!m_replay->m_first_tick.has_value()) {
+                        m_replay->m_first_tick = tick;
+                        m_replay->m_began = now;
+                    }
+                    m_replay->m_pending = view;
+                    continue;
                 }
-                m_replay->pending = std::move(telling);
-                continue;
-            }
-            if (m_replay.has_value() && (view.type == LNK_MSG_BYE)) {
-                m_ended = true;
-                return;
+                if ((view.type == LNK_MSG_DEREZ) && m_replay->m_first_tick.has_value()) {
+                    m_replay->m_pending = view;
+                    continue;
+                }
             }
 
             apply(view);
@@ -234,10 +264,37 @@ namespace WorldClientLib
         case LNK_MSG_TICK_STATE:
             applyTelling(view.as.tick_state.header, view.as.tick_state.states, view.as.tick_state.foods);
             break;
-        case LNK_MSG_EVENT:
-            m_events.push_back(view.as.event);
+        case LNK_MSG_EVENT: {
+            const LnkEvent& event{view.as.event};
+            if ((m_tick != event.tick) || (m_last_telling != event.tick)) {
+                break;
+            }
+            // An orb is still, even if its eater was moving. A call or scratch needs
+            // the source's actual velocity in this snapshot, including after a DEREZ.
+            MathLib::Vec3 velocity{};
+            if (event.kind != LNK_EVENT_FOOD_GONE) {
+                if (const LnkCreatureState* const source{newest(event.creature_id)}; source != nullptr) {
+                    velocity = MathLib::Vec3{source->velocity[0], source->velocity[1], source->velocity[2]};
+                } else {
+                    const std::unordered_map<std::uint32_t, MathLib::Vec3>::const_iterator departed{m_departed_velocities.find(event.creature_id)};
+                    if (departed == m_departed_velocities.end()) {
+                        break;
+                    }
+                    velocity = departed->second;
+                }
+            }
+            m_events.push_back(SoundEvent{.m_event = event, .m_source_velocity = velocity});
             break;
+        }
         case LNK_MSG_DEREZ:
+            if (view.as.derez.tick < m_tick) {
+                break;
+            }
+            if (m_last_telling == view.as.derez.tick) {
+                if (const LnkCreatureState* const source{newest(view.as.derez.creature_id)}; source != nullptr) {
+                    m_departed_velocities[source->creature_id] = MathLib::Vec3{source->velocity[0], source->velocity[1], source->velocity[2]};
+                }
+            }
             m_creatures.erase(view.as.derez.creature_id);
             if (const auto body{m_bodies.find(view.as.derez.creature_id)}; body != m_bodies.end()) {
                 if (!body->second.empty()) {
@@ -297,6 +354,11 @@ namespace WorldClientLib
             not mention is gone, exactly as if a DEREZ had said so. Snapshot-authoritative
             removal keeps a lost DEREZ from leaving a ghost.
         */
+        if ((header.tick < m_tick) || (m_last_telling == header.tick)) {
+            return;
+        }
+        m_last_telling = header.tick;
+        m_departed_velocities.clear();
         std::unordered_map<std::uint32_t, CreatureTrack> next;
         next.reserve(header.creature_count);
         for (std::uint32_t row = 0u; row < header.creature_count; ++row) {
@@ -330,7 +392,7 @@ namespace WorldClientLib
         return result;
     }
 
-    std::vector<LnkEvent> Client::drainEvents()
+    std::vector<SoundEvent> Client::drainEvents()
     {
         return std::exchange(m_events, {});
     }
