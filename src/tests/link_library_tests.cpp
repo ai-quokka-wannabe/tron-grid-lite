@@ -93,6 +93,21 @@ TEST_CASE(the_library_loads_and_agrees_with_the_header_about_everything)
     TEST_CHECK(fingerprint == recordedFingerprint());
 }
 
+TEST_CASE(a_table_of_the_right_size_must_still_speak_the_grids_contract)
+{
+    const auto refusal = [](const char* path) {
+        try {
+            const LinkLib::Library link{path};
+        } catch (const std::runtime_error& error) {
+            return std::string{error.what()};
+        }
+        return std::string{};
+    };
+    TEST_CHECK(refusal(TGL_WRONG_ABI).find("client ABI version") != std::string::npos);
+    TEST_CHECK(refusal(TGL_WRONG_PROTOCOL).find("protocol version") != std::string::npos);
+    TEST_CHECK(refusal(TGL_WRONG_FINGERPRINT).find("protocol fingerprint") != std::string::npos);
+}
+
 TEST_CASE(a_version_the_library_cannot_satisfy_is_refused_by_name)
 {
     try {

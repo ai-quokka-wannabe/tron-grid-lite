@@ -80,6 +80,17 @@ target_compile_definitions(link_library_tests PRIVATE
 add_test(NAME link_library_tests COMMAND link_library_tests)
 lnk_copy_beside(link_library_tests)
 
+# A library that returns a table of the right size but speaks a different contract.
+foreach(skew IN ITEMS ABI PROTOCOL FINGERPRINT)
+    add_library(skewed_link_${skew} SHARED skewed_link.cpp)
+    target_compile_features(skewed_link_${skew} PRIVATE cxx_std_20)
+    target_link_libraries(skewed_link_${skew} PRIVATE lnk)
+    set_target_properties(skewed_link_${skew} PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+    target_compile_definitions(skewed_link_${skew} PRIVATE TGL_WRONG_${skew} TGL_LINK_FINGERPRINT="${link_fingerprint}")
+    target_compile_definitions(link_library_tests PRIVATE TGL_WRONG_${skew}="$<TARGET_FILE:skewed_link_${skew}>")
+    add_dependencies(link_library_tests skewed_link_${skew})
+endforeach()
+
 # The spectator's half of a world, tested against the server's half of the same loaded library:
 # this target plays Master Control through Link's own vtable — the first C++ consumer of the
 # server surface, and the very reason it exists. Deviceless throughout.

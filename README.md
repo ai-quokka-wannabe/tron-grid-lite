@@ -174,8 +174,11 @@ mode: a window is for the User's eyes, and a creature has no use for one.
 User can check that things are in their place — that the geometry is where it should be, that the
 neon reads as neon — even where no world is running.
 
-`--version` prints the Grid's version and its Link protocol version side by side, because that pair
-is what compatibility means here; `--verbose` makes the run talkative.
+`--version` prints the Grid version and the protocol version it was built for. At build
+time the Grid checks Link's recorded fingerprint against the protocol header. When loading
+Link it also checks the table size, client ABI, protocol version and fingerprint. If one
+differs, update the Link submodule and rebuild the Grid. Keep the resulting Link library
+beside that executable. `--verbose` makes the run talkative.
 
 A Program that wants to show its own internals opens its own window. The Grid knows nothing about how
 a Program works inside and provides it no display. `[host:port] --program <name>` **hosts** the
@@ -253,6 +256,7 @@ same fixed camera path `--record` does so that two runs compare. It writes nothi
 - **C++20** compiler (MSVC, GCC, or Clang)
 - **CMake** 3.25+
 - **Ninja** build system
+- **Python** 3.10+ to check Link’s protocol header when configuring
 - **Rust** 1.99.1, pinned by the Link submodule and installed by [rustup](https://rustup.rs/) — cargo builds Link, the wire of the
   Grid, from the `external/link` submodule at build time. The built library is required to sit
   beside the executable, and the build puts it there

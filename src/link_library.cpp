@@ -15,6 +15,7 @@
 
 #include "link_library.hpp"
 #include "loader_os.hpp"
+#include <array>
 #include <stdexcept>
 #include <string>
 
@@ -96,6 +97,30 @@ namespace LinkLib
             throw std::runtime_error{"Link library \"" + path.string() + "\" carries a vtable of " + std::to_string(vtable->vtable_bytes)
                 + " bytes where this Grid expects " + std::to_string(sizeof(LnkClientVTable))
                 + ". The header and the library have drifted apart; rebuild the pair together."};
+        }
+
+        if ((abi_version != LNK_CLIENT_ABI_VERSION) || (vtable->abi_version != LNK_CLIENT_ABI_VERSION)) {
+            throw std::runtime_error{"Link library \"" + path.string() + "\" disagrees with this Grid on the client ABI version. Rebuild the pair together."};
+        }
+        if ((vtable->protocol_version == nullptr) || (vtable->protocol_version() != LNK_PROTOCOL_VERSION)) {
+            throw std::runtime_error{"Link library \"" + path.string() + "\" disagrees with this Grid on the protocol version. Rebuild the pair together."};
+        }
+
+        // Two copies can carry the same version and different layouts. The handshake compares
+        // the two libraries with each other. This check compares ours with the Grid it serves.
+        std::array<std::uint8_t, 32> fingerprint{};
+        if (vtable->protocol_fingerprint == nullptr) {
+            throw std::runtime_error{"Link library \"" + path.string() + "\" supplies no protocol fingerprint."};
+        }
+        vtable->protocol_fingerprint(fingerprint.data());
+        constexpr char HEX[]{"0123456789abcdef"};
+        std::string hex;
+        for (const std::uint8_t byte : fingerprint) {
+            hex += HEX[byte >> 4u];
+            hex += HEX[byte & 0x0fu];
+        }
+        if (hex != TGL_LINK_FINGERPRINT) {
+            throw std::runtime_error{"Link library \"" + path.string() + "\" disagrees with this Grid on the protocol fingerprint. Rebuild the pair together."};
         }
 
         m_handle = guard.release();
