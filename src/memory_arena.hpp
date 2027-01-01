@@ -15,6 +15,7 @@
 
 #pragma once
 
+#include "memory_type.hpp"
 #ifdef _WIN32
 #include <Volk/volk.h>
 #else
@@ -109,14 +110,9 @@ public:
 
 private:
     //! One device allocation, handed out from the front.
-    struct Block {
-        uint32_t memory_type_index{0u}; //!< Which memory type this block was allocated from.
-        vk::raii::DeviceMemory memory{nullptr}; //!< The allocation itself.
-        vk::DeviceSize capacity{0u}; //!< Total size, in bytes.
-        vk::DeviceSize used{0u}; //!< Bytes handed out so far.
-        bool holds_linear{false}; //!< Whether the last resource placed was linear. See bufferImageGranularity.
-        bool occupied{false}; //!< Whether anything at all has been placed yet.
-        void* mapped{nullptr}; //!< Base address, if the arena is host-visible. Mapped once, when the block is made.
+    struct Block : VulkanHelpers::BlockSpace {
+        vk::raii::DeviceMemory m_memory{nullptr}; //!< The allocation itself.
+        void* m_mapped{nullptr}; //!< Base address, if the arena is host-visible. Mapped once, when the block is made.
     };
 
     //! Where a resource should be bound.

@@ -386,8 +386,6 @@ the answer should be as few as a constructor genuinely needs.
 
 Constructor failures can keep their exceptions. The other cases need different answers:
 
-- **Environment failures** — `findMemoryType` still throws outside constructors.
-
 - [x] **Post-processing.** The tracer supplies its own size and all the views for it. The
       post-process stage sizes its pool and image sets from those views.
 - [x] **The acoustic pass.** One list of ears now sizes both buffers, the dispatch and its
@@ -400,7 +398,8 @@ Constructor failures can keep their exceptions. The other cases need different a
 - [x] **Argument validation.** The parser checks positive dimensions and frame counts and leaves room
       for the ten warm-up frames in a benchmark. The upper bound on image dimensions comes from the
       selected device, so it is checked as soon as the device is known, before building the scene.
-- [ ] Give memory type selection a return channel for a missing memory type.
+- [x] **Memory selection.** The query returns an empty result when the device offers no suitable
+      type. The allocation constructor reports that failure before requesting any memory.
 - [x] Convert the fifteen `std::abort` sites in `device.cpp`, `instance.cpp`, `swapchain.cpp` and the
       three window backends — done 2026-08-04: each is a `std::runtime_error` now
 

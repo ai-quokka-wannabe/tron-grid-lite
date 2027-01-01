@@ -375,11 +375,9 @@ int recordCinematic(const Device& device, Tracer& tracer, PostProcess& post_proc
 
     const vk::raii::Buffer readback{
         device.get(), vk::BufferCreateInfo{.size = frame_bytes, .usage = vk::BufferUsageFlagBits::eTransferDst, .sharingMode = vk::SharingMode::eExclusive}};
-    const vk::MemoryRequirements requirements{readback.getMemoryRequirements()};
-    const vk::raii::DeviceMemory readback_memory{device.get(),
-        vk::MemoryAllocateInfo{.allocationSize = requirements.size,
-            .memoryTypeIndex = VulkanHelpers::findMemoryType(device.physicalDevice(), requirements.memoryTypeBits,
-                vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent)}};
+    const VulkanHelpers::Allocation allocation{
+        device, readback.getMemoryRequirements(), vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent};
+    const vk::raii::DeviceMemory& readback_memory{allocation.m_memory};
     readback.bindMemory(*readback_memory, 0u);
 
     const vk::raii::CommandPool command_pool{
